@@ -11,7 +11,7 @@ The main entry point is :func:`generate_save_savar_data`, which:
 3. Instantiates a :class:`~climatem.synthetic_data.savar.SAVAR` model and
    generates both deterministic and noisy data fields.
 4. Persists every artefact (parameters, weights, forcing fields, latent
-   trajectories, background state) into a per-dataset directory.
+   trajectories) into a per-dataset directory.
 """
 
 import copy
@@ -391,7 +391,7 @@ def _log_snr_metrics(noise_field, deterministic_data, noisy_data, noise_val):
 
 
 def _save_savar_artifacts(savar_model, savar_dataset_dir):
-    """Save forcing fields, latent trajectories, templates, and background to disk."""
+    """Save forcing fields, latent trajectories, and templates to disk."""
     artifacts = [
         ("forcing_data_field", "forcing_data_field.npy"),
         ("co2_forcing_data_field", "co2_forcing.npy"),
@@ -406,18 +406,6 @@ def _save_savar_artifacts(savar_model, savar_dataset_dir):
             path = savar_dataset_dir / filename
             np.save(path, data)
             logger.debug("Saved %s to %s (shape: %s)", attr_name, path, data.shape)
-
-    background_field = getattr(savar_model, "background_data_field", None)
-    if background_field is not None:
-        background_path = savar_dataset_dir / "background_data_field.npy"
-        np.save(background_path, background_field)
-        logger.debug("Saved background data field to %s (shape: %s)", background_path, background_field.shape)
-
-        bg_std = background_field.std()
-        final_data = savar_model.data_field
-        data_std = final_data.std() if final_data is not None else 0.0
-        ratio = bg_std / data_std if data_std > 0 else 0.0
-        logger.info("Background contribution: std=%.6f, ratio to total data=%.3f", bg_std, ratio)
 
 
 def generate_save_savar_data(
@@ -458,13 +446,6 @@ def generate_save_savar_data(
     noise_ar1=True,  # Use AR(1) noise for realistic temporal correlations
     noise_ar1_rho=0.95,  # AR(1) persistence parameter rho (or "decay" for mode-dependent rho_k)
     tau=5,
-    # Background state parameters
-    enable_background=False,
-    background_strength=0.3,
-    background_strength_mode="relative",
-    background_smoothness=0.15,
-    background_timescale_rho=0.995,
-    background_n_modes=3,
 ):
     """
     Generate a complete SAVAR dataset and persist all artefacts to disk.
@@ -555,21 +536,6 @@ def generate_save_savar_data(
         Whether to use temporally correlated AR(1) noise.
     noise_ar1_rho : float, optional
         AR(1) persistence parameter.
-
-    **Background state parameters**
-
-    enable_background : bool, optional
-        Whether to add a slowly varying background state.
-    background_strength : float, optional
-        Magnitude of the background state.
-    background_strength_mode : str, optional
-        ``"relative"`` scales background relative to signal std.
-    background_smoothness : float, optional
-        Controls spatial smoothness of background modes.
-    background_timescale_rho : float, optional
-        AR(1) coefficient for the background time series.
-    background_n_modes : int, optional
-        Number of spatial modes used to construct the background.
 
     **Miscellaneous**
 
@@ -749,13 +715,6 @@ def generate_save_savar_data(
         "forcing_amplification": forcing_amplification if is_forced else None,
         "co2_effect_strength": co2_effect_strength if is_forced else None,
         "aerosol_effect_strength": aerosol_effect_strength if is_forced else None,
-        # Background state parameters
-        "enable_background": enable_background,
-        "background_strength": background_strength,
-        "background_strength_mode": background_strength_mode,
-        "background_smoothness": background_smoothness,
-        "background_timescale_rho": background_timescale_rho,
-        "background_n_modes": background_n_modes,
     }
 
     parameters_copy = copy.deepcopy(parameters)
@@ -805,13 +764,6 @@ def generate_save_savar_data(
             linearity=linearity,
             poly_degrees=poly_degrees,
             output_save_dir=str(savar_dataset_dir),
-            # Background state parameters
-            enable_background=enable_background,
-            background_strength=background_strength,
-            background_strength_mode=background_strength_mode,
-            background_smoothness=background_smoothness,
-            background_timescale_rho=background_timescale_rho,
-            background_n_modes=background_n_modes,
         )
     else:
         savar_model = SAVAR(
@@ -829,13 +781,6 @@ def generate_save_savar_data(
             linearity=linearity,
             poly_degrees=poly_degrees,
             output_save_dir=str(savar_dataset_dir),
-            # Background state parameters
-            enable_background=enable_background,
-            background_strength=background_strength,
-            background_strength_mode=background_strength_mode,
-            background_smoothness=background_smoothness,
-            background_timescale_rho=background_timescale_rho,
-            background_n_modes=background_n_modes,
         )
 
     # Generate data with noise (baseline behavior: noise added to data_field before dynamics)
@@ -857,7 +802,6 @@ def generate_save_savar_data(
     saved_forcing = savar_model.forcing_data_field
     saved_co2_forcing = savar_model.co2_forcing_data_field
     saved_aerosol_forcing = savar_model.aerosol_forcing_data_field
-    saved_background = savar_model.background_data_field
     saved_co2_latent = savar_model.co2_latent_trajectory
     saved_aerosol_latent = savar_model.aerosol_latent_trajectory
     saved_aerosol_templates = savar_model.aerosol_spatial_templates
@@ -867,7 +811,6 @@ def generate_save_savar_data(
     savar_model.forcing_data_field = saved_forcing
     savar_model.co2_forcing_data_field = saved_co2_forcing
     savar_model.aerosol_forcing_data_field = saved_aerosol_forcing
-    savar_model.background_data_field = saved_background
     savar_model.co2_latent_trajectory = saved_co2_latent
     savar_model.aerosol_latent_trajectory = saved_aerosol_latent
     savar_model.aerosol_spatial_templates = saved_aerosol_templates

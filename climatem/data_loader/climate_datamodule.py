@@ -100,12 +100,6 @@ class ClimateDataModule(LightningDataModule):
         aerosol_effect_strength: float = 0.20,
         noise_ar1: bool = True,
         noise_ar1_rho: float = 0.95,
-        enable_background: bool = False,
-        background_strength: float = 0.3,
-        background_strength_mode: str = "relative",
-        background_smoothness: float = 0.15,
-        background_timescale_rho: float = 0.995,
-        background_n_modes: int = 3,
     ):
         """
         Args:

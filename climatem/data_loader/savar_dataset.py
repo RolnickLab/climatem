@@ -88,13 +88,6 @@ class SavarDataset(torch.utils.data.Dataset):
         # --- Noise temporal correlation (AR(1) / Ornstein-Uhlenbeck) ---
         noise_ar1: bool = True,  # use AR(1) (red) noise instead of white noise
         noise_ar1_rho: float = 0.95,  # AR(1) persistence parameter rho (or "decay" for mode-dependent)
-        # --- Background state (slow climate drift) ---
-        enable_background: bool = False,  # add slow, spatially-smooth background state
-        background_strength: float = 0.3,  # magnitude of background (relative to data std if < 1)
-        background_strength_mode: str = "relative",  # "relative" (fraction of data std) or "absolute"
-        background_smoothness: float = 0.15,  # spatial frequency decay (higher = smoother)
-        background_timescale_rho: float = 0.995,  # AR(1) persistence for background evolution
-        background_n_modes: int = 3,  # number of spatial Fourier modes for background
     ):
         super().__init__()
         self.output_save_dir = Path(output_save_dir)
@@ -156,13 +149,6 @@ class SavarDataset(torch.utils.data.Dataset):
         # Noise temporal correlation
         self.noise_ar1 = noise_ar1
         self.noise_ar1_rho = noise_ar1_rho
-        # Background state parameters
-        self.enable_background = enable_background
-        self.background_strength = background_strength
-        self.background_strength_mode = background_strength_mode
-        self.background_smoothness = background_smoothness
-        self.background_timescale_rho = background_timescale_rho
-        self.background_n_modes = background_n_modes
         self.tau = tau
 
         if self.reload_climate_set_data:
@@ -188,17 +174,6 @@ class SavarDataset(torch.utils.data.Dataset):
             else:
                 self.deterministic_data_field = None
                 logger.warning(f"Deterministic data field not found at {deterministic_data_path}")
-
-            # Load background data field (if available)
-            background_data_path = self.savar_dataset_dir / "background_data_field.npy"
-            if background_data_path.exists():
-                self.background_data_field = np.load(background_data_path)
-                logger.info(
-                    f"Loaded background data field from {background_data_path}, shape: {self.background_data_field.shape}"
-                )
-            else:
-                self.background_data_field = None
-                # Only print warning if background was enabled in parameters
 
             params = np.load(self.savar_dataset_dir / "parameters.npy", allow_pickle=True).item()
             links_coeffs = params["links_coeffs"]
@@ -272,7 +247,6 @@ class SavarDataset(torch.utils.data.Dataset):
             self.gt_adj = None
             self.co2_forcing = None
             self.aerosol_forcing = None
-            self.background_data_field = None
             self.deterministic_data_field = None
             self.noise_data_field = None
 
@@ -515,12 +489,6 @@ class SavarDataset(torch.utils.data.Dataset):
                 noise_ar1=self.noise_ar1,
                 noise_ar1_rho=self.noise_ar1_rho,
                 tau=self.tau,
-                enable_background=self.enable_background,
-                background_strength=self.background_strength,
-                background_strength_mode=self.background_strength_mode,
-                background_smoothness=self.background_smoothness,
-                background_timescale_rho=self.background_timescale_rho,
-                background_n_modes=self.background_n_modes,
             )
             time_steps = data.shape[1]
             data = data.T.reshape((time_steps, self.lat, self.lon))
@@ -547,16 +515,6 @@ class SavarDataset(torch.utils.data.Dataset):
             else:
                 self.deterministic_data_field = None
                 logger.warning(f"Deterministic data field not found at {deterministic_data_path}")
-
-            # Load background data field (if available)
-            background_data_path = self.savar_dataset_dir / "background_data_field.npy"
-            if background_data_path.exists():
-                self.background_data_field = np.load(background_data_path)
-                logger.info(
-                    f"Loaded background data field from {background_data_path}, shape: {self.background_data_field.shape}"
-                )
-            else:
-                self.background_data_field = None
 
             params = np.load(self.savar_dataset_dir / "parameters.npy", allow_pickle=True).item()
             links_coeffs = params["links_coeffs"]

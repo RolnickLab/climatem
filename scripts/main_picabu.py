@@ -184,13 +184,6 @@ def main(
             n_aerosol_latents=savar_params.n_aerosol_latents,
             co2_effect_strength=savar_params.co2_effect_strength,
             aerosol_effect_strength=savar_params.aerosol_effect_strength,
-            # Background state parameters
-            enable_background=savar_params.enable_background,
-            background_strength=savar_params.background_strength,
-            background_strength_mode=savar_params.background_strength_mode,
-            background_smoothness=savar_params.background_smoothness,
-            background_timescale_rho=savar_params.background_timescale_rho,
-            background_n_modes=savar_params.background_n_modes
         )
         datamodule.setup()
 

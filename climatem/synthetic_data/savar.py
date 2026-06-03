@@ -117,7 +117,7 @@ class SAVAR:
 
     Generates spatiotemporal synthetic climate data with a known causal structure,
     used to benchmark causal discovery methods. Based on Tibau et al. (2022), extended
-    with GPU acceleration, external forcing (CO2 + aerosol), and background state.
+    with GPU acceleration and external forcing (CO2 + aerosol).
 
     Data generation pipeline:
         1. Seasonality: harmonic components with optional yearly jitter
@@ -129,7 +129,6 @@ class SAVAR:
                S_t = W^{-1} * z(t)    (project back to observation space)
            where W = mode_weights (mixing matrix), P_climate/P_forcing = transition
            matrices, and N_t is observation-space noise with covariance s * W^T * W.
-        4. Background: optional slow, spatially-smooth AR(1) drift added post-dynamics
 
     Key attributes:
         links_coeffs (dict): Causal graph as {target_idx: [((source_idx, lag), coeff), ...]}.
@@ -179,20 +178,12 @@ class SAVAR:
         "co2_latent_trajectory",
         "aerosol_latent_trajectory",
         "aerosol_spatial_templates",
-        "background_data_field",
         "linearity",
         "poly_degrees",
         "verbose",
         "model_seed",
         "nnar_model",
         "output_save_dir",
-        # Background state parameters
-        "enable_background",
-        "background_strength",
-        "background_strength_mode",
-        "background_smoothness",
-        "background_timescale_rho",
-        "background_n_modes",
     ]
 
     def __init__(
@@ -224,13 +215,6 @@ class SAVAR:
         verbose: bool = False,
         model_seed: int = None,
         output_save_dir: str = None,
-        # Background state parameters
-        enable_background: bool = False,
-        background_strength: float = 0.3,
-        background_strength_mode: str = "relative",
-        background_smoothness: float = 0.15,
-        background_timescale_rho: float = 0.995,
-        background_n_modes: int = 3,
     ):
 
         self.links_coeffs = links_coeffs
@@ -260,14 +244,6 @@ class SAVAR:
         self.verbose = verbose
         self.model_seed = model_seed
         self.output_save_dir = output_save_dir
-
-        # Background state parameters
-        self.enable_background = enable_background
-        self.background_strength = background_strength
-        self.background_strength_mode = background_strength_mode
-        self.background_smoothness = background_smoothness
-        self.background_timescale_rho = background_timescale_rho
-        self.background_n_modes = background_n_modes
 
         # Computed attributes
         logger.debug("Creating attributes")
@@ -305,7 +281,6 @@ class SAVAR:
         self.forcing_data_field = forcing_data_field
         self.co2_forcing_data_field = co2_forcing_data_field
         self.aerosol_forcing_data_field = aerosol_forcing_data_field
-        self.background_data_field = None
 
         if np.random is not None:
             np.random.seed(model_seed)
@@ -369,7 +344,6 @@ class SAVAR:
         self._apply_seasonality()
         self._apply_forcing()
         self._apply_dynamics(train_nnar)
-        self._apply_background()
 
     def _apply_noise(self, include_noise):
         """Add noise to data_field BEFORE dynamics (baseline behavior)."""
@@ -420,23 +394,6 @@ class SAVAR:
                 logger.info("Training NNAR model before data generation...")
                 self.train_nnar(num_epochs=50, learning_rate=0.001, batch_size=32)
             self._create_nonlinear()
-
-    def _apply_background(self):
-        """Add background state AFTER mode dynamics to avoid entanglement with causal graph."""
-        if not self.enable_background:
-            return
-        logger.debug("Adding low-frequency background state")
-        if self.background_data_field is not None:
-            logger.debug("Reusing existing background_data_field")
-            self.data_field += self.background_data_field
-        else:
-            self._add_background_field(
-                background_strength=self.background_strength,
-                background_strength_mode=self.background_strength_mode,
-                spatial_smoothness=self.background_smoothness,
-                time_rho=self.background_timescale_rho,
-                n_bg_modes=self.background_n_modes,
-            )
 
     def generate_cov_noise_matrix(self) -> np.ndarray:
         """

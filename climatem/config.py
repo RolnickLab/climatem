@@ -340,7 +340,7 @@ class savarParams:
 
     Controls all aspects of the Seasonal Vector Auto-Regressive data generator:
     spatial grid, temporal length, causal graph structure, seasonality, external
-    forcing (CO2 + aerosol), noise characteristics, and background state.
+    forcing (CO2 + aerosol), and noise characteristics.
     See ``climatem/synthetic_data/savar.py`` for the generator implementation.
     """
 
@@ -402,13 +402,6 @@ class savarParams:
         # Noise temporal correlation (AR(1) / Ornstein-Uhlenbeck)
         noise_ar1_rho: float = 0.95,  # AR(1) persistence parameter ρ (0=white noise, 0.95=realistic red noise). Can also be "decay" for mode-dependent ρₖ = exp(-k/K)
         noise_ar1: bool = True,  # Use AR(1) (red) noise instead of white noise for realistic temporal correlations
-        # Background state parameters
-        enable_background: bool = False,  # Whether to add low-frequency background state (slow climate mean state drift)
-        background_strength: float = 0.3,  # Strength relative to mode std (if < 1 and mode="relative") or absolute magnitude
-        background_strength_mode: str = "relative",  # "relative" to mode std or "absolute"
-        background_smoothness: float = 0.15,  # Controls spatial frequency (higher = smoother spatial patterns)
-        background_timescale_rho: float = 0.995,  # AR(1) persistence (higher = slower temporal evolution, 0.995 ≈ 200 step timescale)
-        background_n_modes: int = 3,  # Number of low-frequency Fourier components for spatial smoothness
         use_correct_hyperparams: bool = True,  # Override some of the model params to match those of savar data if true
     ):
         self.time_len = time_len
@@ -448,13 +441,6 @@ class savarParams:
         # Noise temporal correlation
         self.noise_ar1_rho = noise_ar1_rho
         self.noise_ar1 = noise_ar1
-        # Background state parameters
-        self.enable_background = enable_background
-        self.background_strength = background_strength
-        self.background_strength_mode = background_strength_mode
-        self.background_smoothness = background_smoothness
-        self.background_timescale_rho = background_timescale_rho
-        self.background_n_modes = background_n_modes
         self.use_correct_hyperparams = use_correct_hyperparams
 
 
