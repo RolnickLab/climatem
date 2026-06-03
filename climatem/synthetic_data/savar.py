@@ -647,84 +647,96 @@ class SAVAR:
         f_time_2 = int(forcing_cfg.get("f_time_2", time_len))
         ramp_type = forcing_cfg.get("ramp_type", "linear")
 
+        # Optional post-peak slow decline: f_2 at f_time_2 -> f_3 at f_time_3,
+        # then held flat at f_3 until the end. Enabled only if f_time_3 is provided.
+        f_time_3_cfg = forcing_cfg.get("f_time_3", None)
+        f_3 = float(forcing_cfg.get("f_3", f_2))
+        decline_ramp_type = forcing_cfg.get("decline_ramp_type", "exponential")
+
         # Adjust times to include transient period
         f_time_1 += self.transient
         f_time_2 += self.transient
+        f_time_3 = int(f_time_3_cfg) + self.transient if f_time_3_cfg is not None else None
 
-        # Generate the forcing trend using torch tensors
-        if ramp_type == "linear":
-            ramp = torch.linspace(f_1, f_2, f_time_2 - f_time_1, dtype=dtype, device=dev)
-        elif ramp_type == "quadratic":
-            t = torch.linspace(0, 1, f_time_2 - f_time_1, dtype=dtype, device=dev)
-            ramp = f_1 + (f_2 - f_1) * t**2
-        elif ramp_type == "exponential":
-            t = torch.linspace(0, 1, f_time_2 - f_time_1, dtype=dtype, device=dev)
-            ramp = f_1 + (f_2 - f_1) * (torch.exp(t) - 1) / (torch.exp(torch.tensor(1.0)) - 1)
-        elif ramp_type == "sigmoid":
-            t = torch.linspace(-6, 6, f_time_2 - f_time_1, dtype=dtype, device=dev)
-            ramp = f_1 + (f_2 - f_1) * (1 / (1 + torch.exp(-t)))
-        elif ramp_type == "sinusoidal":
-            t = torch.linspace(0, math.pi, f_time_2 - f_time_1, dtype=dtype, device=dev)
-            ramp = f_1 + (f_2 - f_1) * (0.5 * (1 - torch.cos(t)))
-        else:
+        if f_time_3 is not None and not (f_time_2 <= f_time_3 <= time_len):
+            raise ValueError(
+                f"f_time_3 (={f_time_3 - self.transient}) must satisfy f_time_2 <= f_time_3 <= time_length "
+                f"(got f_time_2={f_time_2 - self.transient}, time_length={time_len - self.transient})"
+            )
+
+        def _make_ramp(shape: str, start: float, end: float, length: int) -> torch.Tensor:
+            if length <= 0:
+                return torch.empty(0, dtype=dtype, device=dev)
+            if shape == "linear":
+                return torch.linspace(start, end, length, dtype=dtype, device=dev)
+            if shape == "quadratic":
+                t = torch.linspace(0, 1, length, dtype=dtype, device=dev)
+                return start + (end - start) * t**2
+            if shape == "exponential":
+                # Decline: slow at first then faster; rise: slow then fast. Matches real-life
+                # CO2 drawdown (long tail) when start > end.
+                t = torch.linspace(0, 1, length, dtype=dtype, device=dev)
+                if start > end:
+                    # Slow drawdown: exponential decay toward `end`.
+                    decay = torch.exp(-3.0 * t)
+                    curve = (decay - decay[-1]) / (decay[0] - decay[-1] + 1e-12)
+                    return end + (start - end) * curve
+                return start + (end - start) * (torch.exp(t) - 1) / (torch.exp(torch.tensor(1.0)) - 1)
+            if shape == "sigmoid":
+                t = torch.linspace(-6, 6, length, dtype=dtype, device=dev)
+                return start + (end - start) * (1 / (1 + torch.exp(-t)))
+            if shape == "sinusoidal":
+                t = torch.linspace(0, math.pi, length, dtype=dtype, device=dev)
+                return start + (end - start) * (0.5 * (1 - torch.cos(t)))
             raise ValueError(
                 "Unsupported ramp type. Choose from 'linear', 'quadratic', 'exponential', 'sigmoid', or 'sinusoidal'."
             )
 
-        # Generate the forcing trend using torch tensors
-        trend = torch.cat(
-            [
-                torch.full((f_time_1,), f_1, dtype=dtype, device=dev),
-                ramp,
-                torch.full((time_len - f_time_2,), f_2, dtype=dtype, device=dev),
-            ]
-        ).reshape(1, time_len)
+        ramp = _make_ramp(ramp_type, f_1, f_2, f_time_2 - f_time_1)
 
-        logger.info(
-            f"CO2 forcing: Using {ramp_type} ramp from f_1={f_1} to f_2={f_2} "
-            f"(time {f_time_1} to {f_time_2}, total length {time_len})"
-        )
-
-        logger.debug(
-            f"CO2 forcing: Using {ramp_type} ramp from f_1={f_1} to f_2={f_2} "
-            f"(time {f_time_1} to {f_time_2}, total length {time_len})"
-        )
-
-        if spatial_len == 1:
-            base_pattern = torch.ones(1, device=dev, dtype=dtype)
+        if f_time_3 is not None:
+            decline = _make_ramp(decline_ramp_type, f_2, f_3, f_time_3 - f_time_2)
+            trend = torch.cat(
+                [
+                    torch.full((f_time_1,), f_1, dtype=dtype, device=dev),
+                    ramp,
+                    decline,
+                    torch.full((time_len - f_time_3,), f_3, dtype=dtype, device=dev),
+                ]
+            ).reshape(1, time_len)
         else:
-            coords = torch.linspace(-1.0, 1.0, spatial_len, device=dev, dtype=dtype)
-            num_lobes = max(3, min(8, spatial_len // 64 + 3))
-            rand_params = torch.as_tensor(np.random.rand(num_lobes, 3), device=dev, dtype=dtype)
-            centers = rand_params[:, 0] * 2.0 - 1.0
-            widths = 0.3 + rand_params[:, 1] * 0.7
-            amplitudes = 0.3 + rand_params[:, 2] * 0.7
+            trend = torch.cat(
+                [
+                    torch.full((f_time_1,), f_1, dtype=dtype, device=dev),
+                    ramp,
+                    torch.full((time_len - f_time_2,), f_2, dtype=dtype, device=dev),
+                ]
+            ).reshape(1, time_len)
 
-            diff = coords.unsqueeze(0) - centers.unsqueeze(1)
-            gaussians = torch.exp(-0.5 * (diff / widths.unsqueeze(1)) ** 2)
-            base_pattern = (amplitudes.unsqueeze(1) * gaussians).sum(dim=0)
-            base_pattern = base_pattern / (base_pattern.mean() + 1e-6)
+        if f_time_3 is not None:
+            logger.info(
+                f"CO2 forcing: {ramp_type} ramp f_1={f_1}->f_2={f_2} (t {f_time_1}->{f_time_2}), "
+                f"then {decline_ramp_type} decline f_2={f_2}->f_3={f_3} (t {f_time_2}->{f_time_3}), "
+                f"flat after (total length {time_len})"
+            )
+        else:
+            logger.info(
+                f"CO2 forcing: Using {ramp_type} ramp from f_1={f_1} to f_2={f_2} "
+                f"(time {f_time_1} to {f_time_2}, total length {time_len})"
+            )
 
-        spatial_pattern = base_pattern
-        spatial_pattern = spatial_pattern / (spatial_pattern.mean() + 1e-8)
+        # CO2 is a well-mixed global-mean concentration: spatially uniform by construction.
+        spatial_pattern = torch.ones(spatial_len, device=dev, dtype=dtype)
 
-        # Add a deterministic oscillation so the grid is not uniform.
-        if spatial_len > 1:
-            idx = torch.linspace(0.0, 2.0 * math.pi, spatial_len, device=dev, dtype=dtype)
-            spatial_pattern = spatial_pattern * (1.0 + 0.1 * torch.sin(idx))
         if self.verbose:
             print(f"Using {ramp_type} ramp: f_1={f_1}, f_2={f_2}, f_time_1={f_time_1}, f_time_2={f_time_2}")
             print(f"Forcing data field mean: {self.forcing_data_field.mean()}")
             print(f"Before addition - Data field mean: {self.data_field.mean()}")
 
-        # data_field_before = self.data_field.copy()
-
-        spatial_pattern = torch.clamp(spatial_pattern, min=0.05)
         forcing = spatial_pattern.unsqueeze(1) * trend
 
         forcing_np = forcing.detach().cpu().numpy()
 
-        # data_field_after = self.data_field
         if self.verbose:
             print(f"After addition - Data field mean: {self.data_field.mean()}")
 
