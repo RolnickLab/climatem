@@ -23,6 +23,7 @@ import numpy as np
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from scipy.stats import beta
 
+from climatem.synthetic_data.cmip_presets import expand_scenario_preset
 from climatem.synthetic_data.savar import SAVAR
 from climatem.synthetic_data.utils import check_stability, create_random_mode
 from climatem.utils import get_logger
@@ -408,6 +409,70 @@ def _save_savar_artifacts(savar_model, savar_dataset_dir):
             logger.debug("Saved %s to %s (shape: %s)", attr_name, path, data.shape)
 
 
+def _build_forcing_dict(
+    modes_weights,
+    time_len,
+    scenario,
+    scenario_overrides,
+    scenario_amplitude_scale,
+    f_1,
+    f_2,
+    f_time_1,
+    f_time_2,
+    ramp_type,
+    aerosol_scale,
+    aerosol_spatial_contrast,
+    aerosol_ramp_up_time,
+    aerosol_peak_time,
+    aerosol_decline_time,
+    aerosol_timing_stagger,
+):
+    """Build the forcing_dict consumed by SAVAR, from either a CMIP scenario preset or legacy per-field params."""
+    w_f = modes_weights
+    if scenario is None:
+        return {
+            "w_f": w_f,
+            "f_1": f_1,
+            "f_2": f_2,
+            "f_time_1": f_time_1,
+            "f_time_2": f_time_2,
+            "time_len": time_len,
+            "ramp_type": ramp_type,
+            "aerosol_scale": aerosol_scale,
+            "aerosol_spatial_contrast": aerosol_spatial_contrast,
+            "aerosol_ramp_up_time": aerosol_ramp_up_time,
+            "aerosol_peak_time": aerosol_peak_time,
+            "aerosol_decline_time": aerosol_decline_time,
+            "aerosol_timing_stagger": aerosol_timing_stagger,
+        }
+
+    expanded = expand_scenario_preset(
+        scenario=scenario,
+        time_len=time_len,
+        amplitude_scale=scenario_amplitude_scale,
+        overrides=scenario_overrides,
+    )
+    forcing_dict = {
+        "w_f": w_f,
+        "time_len": time_len,
+        "f_1": expanded["f_1"],
+        "f_2": expanded["f_2"],
+        "f_time_1": expanded["f_time_1"],
+        "f_time_2": expanded["f_time_2"],
+        "ramp_type": expanded.get("ramp_type", "linear"),
+        "aerosol_scale": expanded.get("aerosol_scale", aerosol_scale),
+        "aerosol_spatial_contrast": expanded.get("aerosol_spatial_contrast", aerosol_spatial_contrast),
+        "aerosol_ramp_up_time": expanded.get("aerosol_ramp_up_time", aerosol_ramp_up_time),
+        "aerosol_peak_time": expanded.get("aerosol_peak_time", aerosol_peak_time),
+        "aerosol_decline_time": expanded.get("aerosol_decline_time", aerosol_decline_time),
+        "aerosol_timing_stagger": expanded.get("aerosol_timing_stagger", aerosol_timing_stagger),
+    }
+    for key in ("f_3", "f_time_3", "decline_ramp_type"):
+        if key in expanded:
+            forcing_dict[key] = expanded[key]
+    return forcing_dict
+
+
 def generate_save_savar_data(
     save_dir_path,
     name,
@@ -446,6 +511,12 @@ def generate_save_savar_data(
     noise_ar1=True,  # Use AR(1) noise for realistic temporal correlations
     noise_ar1_rho=0.95,  # AR(1) persistence parameter rho (or "decay" for mode-dependent rho_k)
     tau=5,
+    # CMIP6 scenario presets
+    scenario=None,
+    scenario_overrides=None,
+    scenario_amplitude_scale=1.0,
+    # New CO2 waypoint keys (3rd segment)
+    aerosol_timing_stagger=0.3,
 ):
     """
     Generate a complete SAVAR dataset and persist all artefacts to disk.
@@ -641,24 +712,30 @@ def generate_save_savar_data(
     else:
         links_coeffs = climate_links_coeffs
 
+    # Auto-enable forcing when a scenario is set
+    if scenario is not None and not is_forced:
+        logger.warning("scenario='%s' set but is_forced=False — enabling forcing automatically.", scenario)
+        is_forced = True
+
     if is_forced:
-        # turn off forcing by setting the time to the last time step
-        w_f = modes_weights
-        # A very simple method for adding a forcing term (bias on the mean of the noise term)
-        forcing_dict = {
-            "w_f": w_f,  # Shape of the mode of the forcing
-            "f_1": f_1,  # Value of the forcing at period_1
-            "f_2": f_2,  # Value of the forcing at period_2
-            "f_time_1": f_time_1,  # The period one goes from t=0  to t=f_time_1
-            "f_time_2": f_time_2,  # The period two goes from t= f_time_2 to the end. Between the two periods, the forcing is risen linearly
-            "time_len": time_len,
-            "ramp_type": ramp_type,
-            "aerosol_scale": aerosol_scale,  # Scale parameter for aerosol forcing
-            "aerosol_spatial_contrast": aerosol_spatial_contrast,  # Spatial contrast parameter
-            "aerosol_ramp_up_time": aerosol_ramp_up_time,  # When aerosols start increasing
-            "aerosol_peak_time": aerosol_peak_time,  # When aerosols peak
-            "aerosol_decline_time": aerosol_decline_time,  # When aerosols finish declining
-        }
+        forcing_dict = _build_forcing_dict(
+            modes_weights=modes_weights,
+            time_len=time_len,
+            scenario=scenario,
+            scenario_overrides=scenario_overrides,
+            scenario_amplitude_scale=scenario_amplitude_scale,
+            f_1=f_1,
+            f_2=f_2,
+            f_time_1=f_time_1,
+            f_time_2=f_time_2,
+            ramp_type=ramp_type,
+            aerosol_scale=aerosol_scale,
+            aerosol_spatial_contrast=aerosol_spatial_contrast,
+            aerosol_ramp_up_time=aerosol_ramp_up_time,
+            aerosol_peak_time=aerosol_peak_time,
+            aerosol_decline_time=aerosol_decline_time,
+            aerosol_timing_stagger=aerosol_timing_stagger,
+        )
 
     season_dict = None
     if seasonality:
@@ -715,6 +792,9 @@ def generate_save_savar_data(
         "forcing_amplification": forcing_amplification if is_forced else None,
         "co2_effect_strength": co2_effect_strength if is_forced else None,
         "aerosol_effect_strength": aerosol_effect_strength if is_forced else None,
+        # CMIP6 scenario
+        "scenario": scenario,
+        "scenario_amplitude_scale": scenario_amplitude_scale if scenario else None,
     }
 
     parameters_copy = copy.deepcopy(parameters)

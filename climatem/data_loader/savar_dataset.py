@@ -88,15 +88,26 @@ class SavarDataset(torch.utils.data.Dataset):
         # --- Noise temporal correlation (AR(1) / Ornstein-Uhlenbeck) ---
         noise_ar1: bool = True,  # use AR(1) (red) noise instead of white noise
         noise_ar1_rho: float = 0.95,  # AR(1) persistence parameter rho (or "decay" for mode-dependent)
+        # CMIP6 scenario presets
+        scenario: str = None,  # CMIP6 scenario name (overrides individual forcing params when set)
+        scenario_overrides: dict = None,  # raw absolute overrides applied on top of scenario preset
+        scenario_amplitude_scale: float = 1.0,  # multiplier on CO2/aerosol amplitudes for scenario
+        aerosol_timing_stagger: float = 0.3,  # stagger fraction for aerosol latent timing
     ):
         super().__init__()
         self.output_save_dir = Path(output_save_dir)
-        self.savar_name = (
-            f"m_{n_per_col**2}_tl_{time_len}_ifd_{is_forced}_dif_{difficulty}_ns_"
-            f"{noise_val}_ses_{seasonality}_ol_{overlap}_f1_{f_1}_f2_{f_2}_ft1_{f_time_1}_ft2_{f_time_2}"
-            f"_rmp_{ramp_type}_lin_{linearity}_pds_{poly_degrees}_asp_{aerosol_scale}_asc_{aerosol_spatial_contrast}"
-            f"_art_{aerosol_ramp_up_time}_apt_{aerosol_peak_time}_adt_{aerosol_decline_time}"
-        )
+        if scenario:
+            self.savar_name = (
+                f"m_{n_per_col**2}_tl_{time_len}_dif_{difficulty}_ns_{noise_val}_ses_{seasonality}_ol_{overlap}"
+                f"_lin_{linearity}_pds_{poly_degrees}_scn_{scenario}_sas_{scenario_amplitude_scale}"
+            )
+        else:
+            self.savar_name = (
+                f"m_{n_per_col**2}_tl_{time_len}_ifd_{is_forced}_dif_{difficulty}_ns_"
+                f"{noise_val}_ses_{seasonality}_ol_{overlap}_f1_{f_1}_f2_{f_2}_ft1_{f_time_1}_ft2_{f_time_2}"
+                f"_rmp_{ramp_type}_lin_{linearity}_pds_{poly_degrees}_asp_{aerosol_scale}_asc_{aerosol_spatial_contrast}"
+                f"_art_{aerosol_ramp_up_time}_apt_{aerosol_peak_time}_adt_{aerosol_decline_time}"
+            )
 
         # SAVAR data is stored in a subfolder named after the dataset
         self.savar_dataset_dir = self.output_save_dir / self.savar_name
@@ -150,6 +161,11 @@ class SavarDataset(torch.utils.data.Dataset):
         self.noise_ar1 = noise_ar1
         self.noise_ar1_rho = noise_ar1_rho
         self.tau = tau
+        # CMIP6 scenario presets
+        self.scenario = scenario
+        self.scenario_overrides = scenario_overrides
+        self.scenario_amplitude_scale = scenario_amplitude_scale
+        self.aerosol_timing_stagger = aerosol_timing_stagger
 
         if self.reload_climate_set_data:
             self._load_mode_artifacts()
@@ -489,6 +505,10 @@ class SavarDataset(torch.utils.data.Dataset):
                 noise_ar1=self.noise_ar1,
                 noise_ar1_rho=self.noise_ar1_rho,
                 tau=self.tau,
+                scenario=self.scenario,
+                scenario_overrides=self.scenario_overrides,
+                scenario_amplitude_scale=self.scenario_amplitude_scale,
+                aerosol_timing_stagger=self.aerosol_timing_stagger,
             )
             time_steps = data.shape[1]
             data = data.T.reshape((time_steps, self.lat, self.lon))

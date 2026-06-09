@@ -184,6 +184,11 @@ def main(
             n_aerosol_latents=savar_params.n_aerosol_latents,
             co2_effect_strength=savar_params.co2_effect_strength,
             aerosol_effect_strength=savar_params.aerosol_effect_strength,
+            # CMIP6 scenario presets
+            scenario=savar_params.scenario,
+            scenario_overrides=savar_params.scenario_overrides,
+            scenario_amplitude_scale=savar_params.scenario_amplitude_scale,
+            aerosol_timing_stagger=savar_params.aerosol_timing_stagger,
         )
         datamodule.setup()
 
@@ -337,7 +342,7 @@ def main(
 
         adj_permuted = permute_matrices(
             experiment_params.lat,
-            experiment_params.lon, 
+            experiment_params.lon,
             modes_inferred,
             modes_gt,
             adj,

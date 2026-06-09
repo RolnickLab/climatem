@@ -100,6 +100,11 @@ class ClimateDataModule(LightningDataModule):
         aerosol_effect_strength: float = 0.20,
         noise_ar1: bool = True,
         noise_ar1_rho: float = 0.95,
+        # CMIP6 scenario presets for SAVAR forcing
+        scenario: Optional[str] = None,
+        scenario_overrides: Optional[dict] = None,
+        scenario_amplitude_scale: float = 1.0,
+        aerosol_timing_stagger: float = 0.3,
     ):
         """
         Args:

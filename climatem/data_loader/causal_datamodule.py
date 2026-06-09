@@ -154,6 +154,10 @@ class CausalClimateDataModule(ClimateDataModule):
                     aerosol_effect_strength=self.hparams.aerosol_effect_strength,
                     noise_ar1=self.hparams.noise_ar1,
                     noise_ar1_rho=self.hparams.noise_ar1_rho,
+                    scenario=self.hparams.scenario,
+                    scenario_overrides=self.hparams.scenario_overrides,
+                    scenario_amplitude_scale=self.hparams.scenario_amplitude_scale,
+                    aerosol_timing_stagger=self.hparams.aerosol_timing_stagger,
                 )
                 self.savar_name = train_val_input4mips.savar_name
 

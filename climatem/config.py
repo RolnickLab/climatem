@@ -403,6 +403,10 @@ class savarParams:
         noise_ar1_rho: float = 0.95,  # AR(1) persistence parameter ρ (0=white noise, 0.95=realistic red noise). Can also be "decay" for mode-dependent ρₖ = exp(-k/K)
         noise_ar1: bool = True,  # Use AR(1) (red) noise instead of white noise for realistic temporal correlations
         use_correct_hyperparams: bool = True,  # Override some of the model params to match those of savar data if true
+        # CMIP6 scenario presets (see climatem/synthetic_data/cmip_presets.py)
+        scenario: str = None,  # CMIP6 scenario name: "piControl", "historical", "ssp119", "ssp126", "ssp245", "ssp370", "ssp585". Overrides individual forcing fields when set.
+        scenario_overrides: dict = None,  # Raw absolute values to shallow-override specific forcing fields from the scenario preset (not re-scaled by scenario_amplitude_scale)
+        scenario_amplitude_scale: float = 1.0,  # Multiplier on CO2 amplitudes (f_1, f_2, f_3) and aerosol_scale when using a scenario preset
     ):
         self.time_len = time_len
         self.comp_size = comp_size
@@ -442,6 +446,10 @@ class savarParams:
         self.noise_ar1_rho = noise_ar1_rho
         self.noise_ar1 = noise_ar1
         self.use_correct_hyperparams = use_correct_hyperparams
+        # CMIP6 scenario presets
+        self.scenario = scenario
+        self.scenario_overrides = scenario_overrides
+        self.scenario_amplitude_scale = scenario_amplitude_scale
 
 
 class rolloutParams:
