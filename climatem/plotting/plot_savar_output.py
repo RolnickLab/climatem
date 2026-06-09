@@ -52,19 +52,29 @@ class SavarPlotter(Plotter):
 
         savar_folder = learner.data_params.data_dir
         savar_params = learner.savar_params
-        savar_fname = (
-            f"m_{savar_params.n_per_col**2}_tl_{savar_params.time_len}_ifd_{savar_params.is_forced}_dif_{savar_params.difficulty}_ns_"
-            f"{savar_params.noise_val}_ses_{savar_params.seasonality}_ol_{savar_params.overlap}_f1_{savar_params.f_1}_f2_{savar_params.f_2}"
-            f"_ft1_{savar_params.f_time_1}_ft2_{savar_params.f_time_2}_rmp_{savar_params.ramp_type}_lin_{savar_params.linearity}"
-            f"_pds_{savar_params.poly_degrees}_asp_{savar_params.aerosol_scale}_asc_{savar_params.aerosol_spatial_contrast}"
-            f"_art_{savar_params.aerosol_ramp_up_time}_apt_{savar_params.aerosol_peak_time}_adt_{savar_params.aerosol_decline_time}"
-        )
+        if savar_params.scenario:
+            savar_fname = (
+                f"m_{savar_params.n_per_col**2}_tl_{savar_params.time_len}_dif_{savar_params.difficulty}"
+                f"_ns_{savar_params.noise_val}_ses_{savar_params.seasonality}_ol_{savar_params.overlap}"
+                f"_lin_{savar_params.linearity}_pds_{savar_params.poly_degrees}"
+                f"_scn_{savar_params.scenario}_sas_{savar_params.scenario_amplitude_scale}"
+            )
+        else:
+            savar_fname = (
+                f"m_{savar_params.n_per_col**2}_tl_{savar_params.time_len}_ifd_{savar_params.is_forced}_dif_{savar_params.difficulty}_ns_"
+                f"{savar_params.noise_val}_ses_{savar_params.seasonality}_ol_{savar_params.overlap}_f1_{savar_params.f_1}_f2_{savar_params.f_2}"
+                f"_ft1_{savar_params.f_time_1}_ft2_{savar_params.f_time_2}_rmp_{savar_params.ramp_type}_lin_{savar_params.linearity}"
+                f"_pds_{savar_params.poly_degrees}_asp_{savar_params.aerosol_scale}_asc_{savar_params.aerosol_spatial_contrast}"
+                f"_art_{savar_params.aerosol_ramp_up_time}_apt_{savar_params.aerosol_peak_time}_adt_{savar_params.aerosol_decline_time}"
+            )
 
         savar_dataset_dir = Path(savar_folder) / savar_fname
 
         # --- Load core SAVAR data ---
         modes_gt = np.load(savar_dataset_dir / "modes.npy")
         savar_data = np.load(savar_dataset_dir / "savar.npy")  # (spatial, time)
+        learner.savar_data_full = savar_data
+        learner.savar_modes_gt = modes_gt
 
         # --- Initialize GT holders ---
         learner.co2_gt_spatial = None
@@ -84,10 +94,12 @@ class SavarPlotter(Plotter):
             if co2_path.exists():
                 co2_forcing = np.load(co2_path)
                 learner.co2_gt_spatial = co2_forcing.mean(axis=1).reshape(learner.lat, learner.lon)
+                learner.co2_forcing_full = co2_forcing  # (spatial, time)
 
             if aerosol_path.exists():
                 aerosol_forcing = np.load(aerosol_path)
                 learner.aerosol_gt_spatial = aerosol_forcing.mean(axis=1).reshape(learner.lat, learner.lon)
+                learner.aerosol_forcing_full = aerosol_forcing  # (spatial, time)
 
             # Load separate aerosol spatial templates (one per aerosol latent)
             if aerosol_templates_path.exists():
@@ -280,8 +292,15 @@ class SavarPlotter(Plotter):
         # Find peak time
         peak_idx = np.argmax(np.abs(mean_intensity))
 
+        # Use the global forcing range so a spatially-uniform field renders as a saturated
+        # color, not auto-scaled to numerical-noise differences.
+        vmax = float(np.max(np.abs(forcing_np)))
+        if vmax <= 0:
+            vmax = 1.0
+        vmin = -vmax
+
         fig, ax = plt.subplots(figsize=(10, 8))
-        im = ax.imshow(forcing_reshaped[peak_idx], cmap="RdBu_r", aspect="auto", origin="upper")
+        im = ax.imshow(forcing_reshaped[peak_idx], cmap="RdBu_r", aspect="auto", origin="upper", vmin=vmin, vmax=vmax)
         ax.set_title(f"{forcing_name} Forcing: Spatial Pattern at Peak (t={peak_idx})")
         ax.set_xlabel("Longitude index")
         ax.set_ylabel("Latitude index")
@@ -624,39 +643,347 @@ class SavarPlotter(Plotter):
         plt.close()
         logger.info(f"Saved climate latent feature maps to {fname}")
 
+    def plot_climate_mode_strength_recovered(
+        self,
+        learner,
+        modes_gt,
+        w_decoder,
+        n_climate,
+        iteration,
+        plot_through_time,
+        path,
+        last_n_steps=None,
+    ):
+        """
+        Compare GT climate mode amplitude to the model's full reconstruction (apples-to-apples).
+
+        For each GT mode k:
+          - GT line: project ``savar_data`` onto ``modes_gt[k]`` (raw signed amplitude).
+          - Learned line: project the model's full reconstruction (climate + forcing
+            decode) onto the same GT mode pattern, sign-aligned to GT.
+        Both projections share the same basis, so they are directly comparable.
+        Only the last ``last_n_steps`` timesteps are plotted to keep the waveform legible.
+        """
+        import torch
+
+        savar_data = getattr(learner, "savar_data_full", None)
+        if savar_data is None or n_climate <= 0:
+            return
+
+        lat = learner.lat
+        lon = learner.lon
+        d_x = lat * lon
+
+        gt_modes_flat = modes_gt[:n_climate].reshape(n_climate, -1).astype(np.float64)
+        gt_norms = (gt_modes_flat * gt_modes_flat).sum(axis=1, keepdims=True)
+        gt_norms = np.where(gt_norms > 0, gt_norms, 1.0)
+
+        if savar_data.shape[0] == d_x:
+            data_st = savar_data  # (spatial, time)
+        else:
+            data_st = savar_data.T  # assume (time, spatial)
+        gt_latents = (gt_modes_flat @ data_st) / gt_norms  # (n_climate, T)
+        T = gt_latents.shape[1]
+
+        # ---- Encode and run the model's actual obs reconstruction path ----
+        # With use_forced_latents=True the obs decoder is fed ONLY the climate slice
+        # of z and uses ONLY the first n_climate columns of w (see tsdcd_latent.decode
+        # → predict_pxmu_pxstd). The full-d_z decode goes through the forcing columns
+        # of w which are never trained — useful as a diagnostic, not a model output.
+        model = learner.model.module if hasattr(learner.model, "module") else learner.model
+        autoencoder = model.autoencoder
+        device = next(autoencoder.parameters()).device
+        x_torch = torch.as_tensor(data_st.T, dtype=torch.float32, device=device)  # (T, d_x)
+
+        was_training = autoencoder.training
+        autoencoder.eval()
+        climate_recons_signed = None
+        T_use = T
+        use_forced = getattr(model, "use_forced_latents", False)
+        try:
+            with torch.no_grad():
+                mu, _ = autoencoder.encode(x_torch, 0)
+                z_climate = mu[:, :n_climate] if use_forced else mu
+                x_climate, _ = autoencoder.decode(z_climate, 0)  # (T, d_x)
+
+            def _project_and_sign(x_recons):
+                xr = x_recons.cpu().numpy().T  # (d_x, T_use)
+                proj = (gt_modes_flat @ xr[:, :T_use]) / gt_norms  # (n_climate, T_use)
+                signs = np.array([np.sign(np.dot(gt_latents[k, :T_use], proj[k]) + 1e-12) for k in range(n_climate)])
+                signs = np.where(signs == 0, 1.0, signs)
+                return signs[:, None] * proj
+
+            climate_recons_signed = _project_and_sign(x_climate[:T_use])
+        except Exception as exc:
+            logger.warning("Reconstruction projection failed (%s); skipping plot.", exc)
+            if was_training:
+                autoencoder.train()
+            return
+        if was_training:
+            autoencoder.train()
+
+        # ---- Decoder→GT spatial-peak permutation (informational; both lines use GT basis) ----
+        w_dec = w_decoder[0] if w_decoder.ndim == 3 else w_decoder
+        modes_inferred = w_dec.reshape(lat, lon, -1).transpose(2, 0, 1)[:n_climate]
+        idx_gt = np.array([np.unravel_index(np.argmax(np.abs(m)), (lat, lon)) for m in modes_gt[:n_climate]])
+        idx_inf = np.array([np.unravel_index(np.argmax(np.abs(m)), (lat, lon)) for m in modes_inferred])
+        permutation_list = ((idx_gt[:, None, :] - idx_inf[None, :, :]) ** 2).sum(axis=2).argmin(axis=1)
+
+        # ---- Slice to last_n_steps (None = all) and plot raw signed amplitude ----
+        n_show = T_use if last_n_steps is None else min(last_n_steps, T_use)
+        sl = slice(T_use - n_show, T_use)
+        gt_slice = gt_latents[:, sl]
+        climate_slice = climate_recons_signed[:, sl]
+        years = np.linspace(1850.0, 2100.0, T)[sl]
+
+        is_dense = n_show > 500
+        gt_lw = 0.45 if is_dense else 1.0
+        learned_lw = 0.6 if is_dense else 1.2
+        gt_alpha = 0.7 if is_dense else 0.9
+        learned_alpha = 0.85 if is_dense else 0.95
+
+        # Per-mode stats so we can annotate the ratio numerically.
+        stats = []
+        for k in range(n_climate):
+            gt_std = float(np.std(gt_slice[k]))
+            lr_std = float(np.std(climate_slice[k]))
+            ratio = lr_std / gt_std if gt_std > 0 else float("nan")
+            stats.append((gt_std, lr_std, ratio))
+
+        # ---- Primary plot: GT | learned side-by-side, shared y-axis per mode ----
+        # With shared y you can read amplitude directly. The overlap problem is
+        # gone because GT and learned sit on different axes.
+        fig, axs = plt.subplots(n_climate, 2, figsize=(11, 2.4 * n_climate), sharex=True, sharey="row")
+        axs = np.atleast_2d(axs)
+        for k in range(n_climate):
+            ax_gt, ax_lr = axs[k, 0], axs[k, 1]
+            ax_gt.plot(years, gt_slice[k], color="black", linewidth=gt_lw, alpha=gt_alpha)
+            ax_lr.plot(years, climate_slice[k], color="tab:orange", linewidth=learned_lw, alpha=learned_alpha)
+            for ax in (ax_gt, ax_lr):
+                ax.axhline(0.0, color="grey", linewidth=0.5, alpha=0.4)
+                ax.grid(alpha=0.3)
+            gt_std, lr_std, ratio = stats[k]
+            ax_gt.set_title(f"mode {k} — GT  (σ={gt_std:.2f})")
+            ax_lr.set_title(f"learned idx {int(permutation_list[k])}  (σ={lr_std:.2f}, σ_ratio={ratio:.2f})")
+            ax_gt.set_ylabel("amplitude")
+        axs[-1, 0].set_xlabel("year")
+        axs[-1, 1].set_xlabel("year")
+        fig.suptitle(f"Climate mode amplitude (last {n_show} steps): GT vs reconstruction (split axes)")
+        fig.tight_layout()
+        fname = (
+            f"climate_mode_strength_recovered_{iteration}.png"
+            if plot_through_time
+            else "climate_mode_strength_recovered.png"
+        )
+        fig.savefig(path / fname, dpi=150)
+        plt.close(fig)
+
+        # ---- Secondary plot: overlay grid (legacy view, useful when σ_ratio ≈ 1) ----
+        ncols = int(np.ceil(np.sqrt(n_climate)))
+        nrows = int(np.ceil(n_climate / ncols))
+        fig, axs = plt.subplots(nrows, ncols, figsize=(5 * ncols, 3.2 * nrows), sharex=True)
+        axs = np.atleast_1d(axs).ravel()
+        for k in range(n_climate):
+            ax = axs[k]
+            ax.plot(years, gt_slice[k], color="black", linewidth=gt_lw, alpha=gt_alpha, label="GT", zorder=2)
+            ax.plot(
+                years,
+                climate_slice[k],
+                color="tab:orange",
+                linewidth=learned_lw,
+                alpha=learned_alpha,
+                label="learned",
+                zorder=3,
+            )
+            ax.axhline(0.0, color="grey", linewidth=0.5, alpha=0.4)
+            ax.grid(alpha=0.3)
+            gt_std, lr_std, ratio = stats[k]
+            ax.set_title(f"mode {k} (idx {int(permutation_list[k])})  σ_ratio={ratio:.2f}")
+            ax.legend(fontsize=9, loc="upper right")
+        for ax in axs[n_climate:]:
+            fig.delaxes(ax)
+        fig.suptitle(f"Climate mode amplitude (last {n_show} steps): GT vs reconstruction (overlay)")
+        fig.supxlabel("year")
+        fig.supylabel("amplitude")
+        fig.tight_layout()
+        fname = (
+            f"climate_mode_strength_recovered_grid_{iteration}.png"
+            if plot_through_time
+            else "climate_mode_strength_recovered_grid.png"
+        )
+        fig.savefig(path / fname, dpi=150)
+        plt.close(fig)
+        logger.info("Saved climate mode strength recovered plots (combined + grid)")
+
+    def plot_forcing_strength_recovered(
+        self,
+        learner,
+        iteration,
+        plot_through_time,
+        path,
+        last_n_steps=None,
+    ):
+        """
+        GT vs learned forcing trajectories — side-by-side per CO2/aerosol latent.
+
+        For each spatial template (1 for CO2, n_aerosol_latents for aerosol):
+          - GT: project the saved forcing field onto that template.
+          - Learned: encode_forcings → decode_*_forcing → project onto the same
+            template.
+        Same recipe as the climate-mode plot, but the supervised forcing loss
+        means σ_ratio should be ~1.0 if the forcing encoder/decoder is healthy.
+        """
+        import torch
+
+        model = learner.model.module if hasattr(learner.model, "module") else learner.model
+        autoencoder = model.autoencoder
+        if not getattr(model, "use_forced_latents", False):
+            return
+        if not hasattr(autoencoder, "encode_forcings"):
+            return
+
+        co2_full = getattr(learner, "co2_forcing_full", None)
+        aerosol_full = getattr(learner, "aerosol_forcing_full", None)
+        if co2_full is None or aerosol_full is None:
+            return
+
+        # Spatial templates: CO2 uses its mean spatial pattern; aerosol uses the
+        # saved per-latent templates (or a single combined fallback).
+        co2_template = getattr(learner, "co2_gt_spatial", None)
+        if co2_template is None:
+            return
+        co2_template_flat = co2_template.reshape(-1).astype(np.float64)
+
+        aerosol_templates_list = getattr(learner, "aerosol_gt_templates", None)
+        if aerosol_templates_list:
+            aer_templates = np.stack([t.reshape(-1) for t in aerosol_templates_list]).astype(np.float64)
+        else:
+            aer_gt_spatial = getattr(learner, "aerosol_gt_spatial", None)
+            if aer_gt_spatial is None:
+                return
+            aer_templates = aer_gt_spatial.reshape(1, -1).astype(np.float64)
+
+        def _project(field, templates_flat):
+            # field: (spatial, time), templates_flat: (n, spatial)
+            norms = (templates_flat * templates_flat).sum(axis=1, keepdims=True)
+            norms = np.where(norms > 0, norms, 1.0)
+            return (templates_flat @ field) / norms
+
+        T = co2_full.shape[1]
+        co2_gt_proj = _project(co2_full, co2_template_flat[None, :])  # (1, T)
+        aer_gt_proj = _project(aerosol_full, aer_templates)  # (n_aer, T)
+
+        device = next(autoencoder.parameters()).device
+        was_training = autoencoder.training
+        autoencoder.eval()
+        try:
+            with torch.no_grad():
+                co2_t = torch.as_tensor(co2_full.T, dtype=torch.float32, device=device)
+                aer_t = torch.as_tensor(aerosol_full.T, dtype=torch.float32, device=device)
+                T_use = min(T, co2_t.shape[0], aer_t.shape[0])
+                _, mu_forced, _ = autoencoder.encode_forcings(co2_t[:T_use], aer_t[:T_use])
+                n_co2 = autoencoder.n_forced_latents_co2
+                z_co2 = mu_forced[:, :n_co2]
+                z_aer = mu_forced[:, n_co2:]
+                co2_recons = autoencoder.decode_co2_forcing(z_co2).cpu().numpy().T  # (d_x, T_use)
+                aer_recons = autoencoder.decode_aerosol_forcing(z_aer).cpu().numpy().T
+        except Exception as exc:
+            logger.warning("Forcing reconstruction failed (%s); skipping forcing plot.", exc)
+            if was_training:
+                autoencoder.train()
+            return
+        if was_training:
+            autoencoder.train()
+
+        co2_recons_proj = _project(co2_recons, co2_template_flat[None, :])  # (1, T_use)
+        aer_recons_proj = _project(aer_recons, aer_templates)  # (n_aer, T_use)
+
+        n_show = T_use if last_n_steps is None else min(last_n_steps, T_use)
+        sl = slice(T_use - n_show, T_use)
+        years = np.linspace(1850.0, 2100.0, T)[sl]
+
+        # Stack [CO2 row, aerosol rows] into one figure.
+        rows = []
+        rows.append(("CO2", co2_gt_proj[0, sl], co2_recons_proj[0, sl]))
+        for i in range(aer_templates.shape[0]):
+            rows.append((f"aerosol {i}", aer_gt_proj[i, sl], aer_recons_proj[i, sl]))
+
+        n_rows = len(rows)
+        is_dense = n_show > 500
+        gt_lw = 0.45 if is_dense else 1.0
+        learned_lw = 0.6 if is_dense else 1.2
+        gt_alpha = 0.7 if is_dense else 0.9
+        learned_alpha = 0.85 if is_dense else 0.95
+
+        fig, axs = plt.subplots(n_rows, 2, figsize=(11, 2.4 * n_rows), sharex=True, sharey="row")
+        axs = np.atleast_2d(axs)
+        for k, (label, gt_traj, lr_traj) in enumerate(rows):
+            gt_std = float(np.std(gt_traj))
+            lr_std = float(np.std(lr_traj))
+            ratio = lr_std / gt_std if gt_std > 0 else float("nan")
+            ax_gt, ax_lr = axs[k, 0], axs[k, 1]
+            ax_gt.plot(years, gt_traj, color="black", linewidth=gt_lw, alpha=gt_alpha)
+            ax_lr.plot(years, lr_traj, color="tab:orange", linewidth=learned_lw, alpha=learned_alpha)
+            for ax in (ax_gt, ax_lr):
+                ax.axhline(0.0, color="grey", linewidth=0.5, alpha=0.4)
+                ax.grid(alpha=0.3)
+            ax_gt.set_title(f"{label} — GT  (σ={gt_std:.3f})")
+            ax_lr.set_title(f"{label} — learned  (σ={lr_std:.3f}, σ_ratio={ratio:.2f})")
+            ax_gt.set_ylabel("amplitude")
+        axs[-1, 0].set_xlabel("year")
+        axs[-1, 1].set_xlabel("year")
+        fig.suptitle(f"Forcing amplitude (last {n_show} steps): GT vs reconstruction")
+        fig.tight_layout()
+        fname = f"forcing_strength_recovered_{iteration}.png" if plot_through_time else "forcing_strength_recovered.png"
+        fig.savefig(path / fname, dpi=150)
+        plt.close(fig)
+        logger.info("Saved forcing strength recovered plot")
+
     def _plot_co2_feature_maps(self, learner, model, grid_shape, iteration, plot_through_time, path):
-        """Plot CO2 forcing ground truth vs learned decoder reconstruction."""
+        """Plot CO2 forcing ground truth vs learned decoder reconstruction (shared colorbar)."""
         fig, axs = plt.subplots(1, 2, figsize=(10, 4))
 
-        # Left: Ground truth
-        im0 = axs[0].imshow(learner.co2_gt_spatial, cmap="RdBu_r")
-        divider0 = make_axes_locatable(axs[0])
-        cax0 = divider0.append_axes("right", size="5%", pad=0.05)
-        plt.colorbar(im0, cax=cax0)
-        axs[0].set_title("Ground-Truth CO2 Forcing", fontsize="large")
-
-        # Right: Learned decoder weights (w_co2)
+        # Resolve learned CO2 spatial pattern (or None if unavailable)
+        learned_pattern = None
+        learned_status = None
         try:
             autoencoder = model.autoencoder if hasattr(model, "autoencoder") else None
             if autoencoder is not None and hasattr(autoencoder, "get_w_co2"):
                 w_co2 = autoencoder.get_w_co2()
                 if w_co2 is not None:
-                    w_co2_np = w_co2.cpu().numpy()
-                    spatial_pattern = w_co2_np[:, 0].reshape(grid_shape)
-                    im1 = axs[1].imshow(spatial_pattern, cmap="RdBu_r")
-                    divider1 = make_axes_locatable(axs[1])
-                    cax1 = divider1.append_axes("right", size="5%", pad=0.05)
-                    plt.colorbar(im1, cax=cax1)
-                    axs[1].set_title("Learned CO2 Decoder Weights", fontsize="large")
+                    learned_pattern = w_co2.cpu().numpy()[:, 0].reshape(grid_shape)
                 else:
-                    axs[1].text(0.5, 0.5, "w_co2 not available", ha="center", va="center", transform=axs[1].transAxes)
-                    axs[1].set_title("CO2 Decoder Weights", fontsize="large")
+                    learned_status = "w_co2 not available"
             else:
-                axs[1].text(0.5, 0.5, "Old model\n(no w_co2)", ha="center", va="center", transform=axs[1].transAxes)
-                axs[1].set_title("CO2 Decoder Weights", fontsize="large")
+                learned_status = "Old model\n(no w_co2)"
         except Exception as e:
-            axs[1].text(0.5, 0.5, "Error", ha="center", va="center", transform=axs[1].transAxes)
+            learned_status = "Error"
             logger.warning(f"Could not visualize CO2 decoder weights: {e}")
+
+        # Compute shared symmetric colorbar across both panels so visual comparison is meaningful
+        arrays = [learner.co2_gt_spatial]
+        if learned_pattern is not None:
+            arrays.append(learned_pattern)
+        finite_max = max(float(np.max(np.abs(arr))) for arr in arrays)
+        if finite_max <= 0:
+            finite_max = 1.0
+        vmin, vmax = -finite_max, finite_max
+
+        im0 = axs[0].imshow(learner.co2_gt_spatial, cmap="RdBu_r", vmin=vmin, vmax=vmax)
+        divider0 = make_axes_locatable(axs[0])
+        cax0 = divider0.append_axes("right", size="5%", pad=0.05)
+        plt.colorbar(im0, cax=cax0)
+        axs[0].set_title("Ground-Truth CO2 Forcing", fontsize="large")
+
+        if learned_pattern is not None:
+            im1 = axs[1].imshow(learned_pattern, cmap="RdBu_r", vmin=vmin, vmax=vmax)
+            divider1 = make_axes_locatable(axs[1])
+            cax1 = divider1.append_axes("right", size="5%", pad=0.05)
+            plt.colorbar(im1, cax=cax1)
+            axs[1].set_title("Learned CO2 Decoder Weights", fontsize="large")
+        else:
+            axs[1].text(0.5, 0.5, learned_status, ha="center", va="center", transform=axs[1].transAxes)
+            axs[1].set_title("CO2 Decoder Weights", fontsize="large")
 
         for ax in axs:
             ax.tick_params(axis="both", labelsize="large")
@@ -669,60 +996,78 @@ class SavarPlotter(Plotter):
     def _plot_aerosol_feature_maps(
         self, learner, model, grid_shape, aerosol_indices, has_templates, iteration, plot_through_time, path
     ):
-        """Plot aerosol forcing ground truth vs learned decoder reconstruction."""
+        """Plot aerosol forcing ground truth vs learned decoder reconstruction (shared colorbar per column)."""
         n_aerosol = len(aerosol_indices)
         fig, axs = plt.subplots(2, n_aerosol, figsize=(4 * n_aerosol, 8))
         if n_aerosol == 1:
             axs = axs.reshape(2, 1)
 
-        # Top row: Ground truth aerosol patterns
-        for i in range(n_aerosol):
-            if has_templates and i < len(learner.aerosol_gt_templates):
-                im = axs[0, i].imshow(learner.aerosol_gt_templates[i], cmap="RdBu_r")
-                divider = make_axes_locatable(axs[0, i])
-                cax = divider.append_axes("right", size="5%", pad=0.05)
-                plt.colorbar(im, cax=cax)
-                axs[0, i].set_title(f"GT Aerosol Template {i}", fontsize="large")
-            elif learner.aerosol_gt_spatial is not None and i == 0:
-                im = axs[0, i].imshow(learner.aerosol_gt_spatial, cmap="RdBu_r")
-                divider = make_axes_locatable(axs[0, i])
-                cax = divider.append_axes("right", size="5%", pad=0.05)
-                plt.colorbar(im, cax=cax)
-                axs[0, i].set_title("GT Aerosol (combined)", fontsize="large")
-            else:
-                axs[0, i].text(
-                    0.5, 0.5, "No template\n(regenerate data)", ha="center", va="center", transform=axs[0, i].transAxes
-                )
-                axs[0, i].set_title(f"GT Aerosol {i}", fontsize="large")
-
-        # Bottom row: Forcing decoder weights
+        # Resolve learned aerosol weights once (or status string if unavailable)
+        learned_aerosol = None
+        learned_status = None
         try:
             autoencoder = model.autoencoder if hasattr(model, "autoencoder") else None
             if autoencoder is not None and hasattr(autoencoder, "get_w_aerosol"):
                 w_aerosol = autoencoder.get_w_aerosol()
                 if w_aerosol is not None:
-                    w_aerosol_np = w_aerosol.cpu().numpy()
-                    for i in range(n_aerosol):
-                        spatial_pattern = w_aerosol_np[:, i].reshape(grid_shape)
-                        im = axs[1, i].imshow(spatial_pattern, cmap="RdBu_r")
-                        divider = make_axes_locatable(axs[1, i])
-                        cax = divider.append_axes("right", size="5%", pad=0.05)
-                        plt.colorbar(im, cax=cax)
-                        axs[1, i].set_title(f"Learned Decoder Weights {i}", fontsize="large")
+                    learned_aerosol = w_aerosol.cpu().numpy()
                 else:
-                    for i in range(n_aerosol):
-                        axs[1, i].text(
-                            0.5, 0.5, "w_aerosol not available", ha="center", va="center", transform=axs[1, i].transAxes
-                        )
+                    learned_status = "w_aerosol not available"
             else:
-                for i in range(n_aerosol):
-                    axs[1, i].text(
-                        0.5, 0.5, "Old model\n(no w_aerosol)", ha="center", va="center", transform=axs[1, i].transAxes
-                    )
+                learned_status = "Old model\n(no w_aerosol)"
         except Exception as e:
+            learned_status = "Error"
             logger.warning(f"Could not visualize aerosol decoder weights: {e}")
-            for i in range(n_aerosol):
-                axs[1, i].text(0.5, 0.5, "Error", ha="center", va="center", transform=axs[1, i].transAxes)
+
+        for i in range(n_aerosol):
+            # Resolve GT spatial array for this column
+            gt_arr = None
+            gt_label = f"GT Aerosol {i}"
+            if has_templates and i < len(learner.aerosol_gt_templates):
+                gt_arr = learner.aerosol_gt_templates[i]
+                gt_label = f"GT Aerosol Template {i}"
+            elif learner.aerosol_gt_spatial is not None and i == 0:
+                gt_arr = learner.aerosol_gt_spatial
+                gt_label = "GT Aerosol (combined)"
+
+            learned_arr = None
+            if learned_aerosol is not None:
+                learned_arr = learned_aerosol[:, i].reshape(grid_shape)
+
+            # Shared symmetric colorbar across this GT/learned column
+            candidates = [arr for arr in (gt_arr, learned_arr) if arr is not None]
+            if candidates:
+                col_max = max(float(np.max(np.abs(arr))) for arr in candidates)
+                if col_max <= 0:
+                    col_max = 1.0
+            else:
+                col_max = 1.0
+            vmin, vmax = -col_max, col_max
+
+            # Top row: GT
+            if gt_arr is not None:
+                im = axs[0, i].imshow(gt_arr, cmap="RdBu_r", vmin=vmin, vmax=vmax)
+                divider = make_axes_locatable(axs[0, i])
+                cax = divider.append_axes("right", size="5%", pad=0.05)
+                plt.colorbar(im, cax=cax)
+                axs[0, i].set_title(gt_label, fontsize="large")
+            else:
+                axs[0, i].text(
+                    0.5, 0.5, "No template\n(regenerate data)", ha="center", va="center", transform=axs[0, i].transAxes
+                )
+                axs[0, i].set_title(gt_label, fontsize="large")
+
+            # Bottom row: Learned decoder weights
+            if learned_arr is not None:
+                im = axs[1, i].imshow(learned_arr, cmap="RdBu_r", vmin=vmin, vmax=vmax)
+                divider = make_axes_locatable(axs[1, i])
+                cax = divider.append_axes("right", size="5%", pad=0.05)
+                plt.colorbar(im, cax=cax)
+                axs[1, i].set_title(f"Learned Decoder Weights {i}", fontsize="large")
+            else:
+                axs[1, i].text(
+                    0.5, 0.5, learned_status or "n/a", ha="center", va="center", transform=axs[1, i].transAxes
+                )
 
         for ax in axs.flat:
             ax.tick_params(axis="both", labelsize="large")
@@ -2977,6 +3322,32 @@ class SavarPlotter(Plotter):
                 path=learner.plots_path,
             )
 
+            # GT vs learned per-mode signal strength
+            if modes_gt is not None and hasattr(learner, "savar_params") and learner.savar_params is not None:
+                n_climate = learner.savar_params.n_per_col**2
+                try:
+                    self.plot_climate_mode_strength_recovered(
+                        learner,
+                        modes_gt=modes_gt,
+                        w_decoder=adj_w,
+                        n_climate=n_climate,
+                        iteration=learner.iteration,
+                        plot_through_time=learner.plot_params.plot_through_time,
+                        path=learner.plots_path,
+                    )
+                except Exception as exc:
+                    logger.warning("plot_climate_mode_strength_recovered failed: %s", exc, exc_info=True)
+
+                try:
+                    self.plot_forcing_strength_recovered(
+                        learner,
+                        iteration=learner.iteration,
+                        plot_through_time=learner.plot_params.plot_through_time,
+                        path=learner.plots_path,
+                    )
+                except Exception as exc:
+                    logger.warning("plot_forcing_strength_recovered failed: %s", exc, exc_info=True)
+
             # Plot decoder connectivity heatmap (NEW)
             self.plot_decoder_connectivity_heatmap(
                 learner,
@@ -2987,3 +3358,65 @@ class SavarPlotter(Plotter):
             )
 
         logger.info("Completed SAVAR-specific plotting")
+
+
+def plot_climate_mode_strength(
+    data_field: np.ndarray,
+    mode_weights: np.ndarray,
+    save_dir: Path,
+    scenario: Optional[str] = None,
+    smooth_window: int = 200,
+    start_year: float = 1850.0,
+    end_year: float = 2100.0,
+    historical_end_year: float = 2014.0,
+    filename: str = "climate_mode_strength.png",
+) -> None:
+    """
+    Plot smoothed |amplitude| of each climate mode on a single axis.
+
+    Projects ``data_field`` (spatial, time) onto the spatial pattern of every
+    climate mode in ``mode_weights`` (n_modes, nx, ny) to recover the per-mode
+    latent trajectory, then plots a rolling-mean ``|amplitude|`` per mode along
+    a year axis spanning ``[start_year, end_year]``.
+    """
+    save_dir = Path(save_dir)
+    n_modes = mode_weights.shape[0]
+    W = mode_weights.reshape(n_modes, -1).astype(np.float64)
+    norms = (W * W).sum(axis=1, keepdims=True)
+    norms = np.where(norms > 0, norms, 1.0)
+    latents = (W @ data_field) / norms  # (n_modes, T)
+
+    total_steps = latents.shape[1]
+    years = np.linspace(start_year, end_year, total_steps)
+
+    if smooth_window > 1:
+        kernel = np.ones(smooth_window) / smooth_window
+        strengths = np.stack([np.convolve(np.abs(latents[m]), kernel, mode="same") for m in range(n_modes)])
+    else:
+        strengths = np.abs(latents)
+
+    fig, ax = plt.subplots(figsize=(9, 5))
+    cmap = plt.get_cmap("tab10" if n_modes <= 10 else "tab20")
+    for m in range(n_modes):
+        ax.plot(years, strengths[m], label=f"mode {m}", linewidth=1.8, color=cmap(m % cmap.N))
+
+    title = "Climate mode signal strength"
+    if scenario:
+        title += f" — scenario={scenario}"
+    ax.set_title(title)
+    ax.set_xlabel("year")
+    ax.set_ylabel("|mode amplitude| (rolling mean)")
+    if start_year <= historical_end_year <= end_year:
+        ax.axvline(
+            historical_end_year,
+            color="grey",
+            linestyle=":",
+            alpha=0.6,
+            label=f"{int(historical_end_year)} (historical end)",
+        )
+    ax.legend(ncol=2, fontsize=9)
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(save_dir / filename, dpi=150)
+    plt.close(fig)
+    logger.info("Saved climate-mode strength plot to %s", save_dir / filename)

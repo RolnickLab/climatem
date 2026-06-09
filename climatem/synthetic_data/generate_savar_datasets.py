@@ -910,6 +910,15 @@ def generate_save_savar_data(
 
     _save_savar_artifacts(savar_model, savar_dataset_dir)
 
+    from climatem.plotting.plot_savar_output import plot_climate_mode_strength
+
+    plot_climate_mode_strength(
+        data_field=deterministic_data,
+        mode_weights=modes_weights,
+        save_dir=savar_dataset_dir,
+        scenario=scenario,
+    )
+
     logger.info("%s DONE!", name)
 
     return savar_model.data_field
