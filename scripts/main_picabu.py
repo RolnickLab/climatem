@@ -322,8 +322,19 @@ def main(
         modes_inferred = trainer.model.autoencoder.get_w_decoder().cpu().detach().numpy()
         adj_gt = datamodule.savar_gt_adj
 
-        modes_gt = np.load(f"{data_params.data_dir}/{datamodule.savar_name}_mode_weights.npy")
-        
+        modes_gt = np.load(f"{data_params.data_dir}/{datamodule.savar_name}/mode_weights.npy")
+
+        # permute_matrices assumes a 1:1 match between inferred latents and GT modes.
+        # With use_forced_latents, the model has extra CO2/aerosol latents beyond the
+        # climate modes in modes_gt, so the Hungarian permutation can't index the full adj.
+        if modes_inferred.shape[0] != modes_gt.shape[0]:
+            logger.warning(
+                "Skipping final graph-recovery metrics: %d inferred latents vs %d GT modes "
+                "(forcing latents present). Plots and trained model are unaffected.",
+                modes_inferred.shape[0], modes_gt.shape[0],
+            )
+            return
+
         adj_permuted = permute_matrices(
             experiment_params.lat,
             experiment_params.lon, 
