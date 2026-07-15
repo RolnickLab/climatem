@@ -12,6 +12,7 @@ time series with latent     confounders."
 from collections import OrderedDict
 from math import pi
 
+import numpy as np
 import torch
 import torch.distributions as distr
 import torch.nn as nn
@@ -220,6 +221,193 @@ class MLP(nn.Module):
         return self.model(x)
 
 
+class PrecipHead(nn.Module):
+    """
+    Downstream precipitation head for multi-variable SAVAR.
+
+    Two modes, selected at forward time by whether ``z_t`` is provided:
+
+    **Legacy (Gaussian MSE)**   — when z_t is None. Matches the Phase 3 design:
+        z_P(t)    = L @ z_W(t)                (learnable L, (n_precip, n_slp))
+        pr_pred   = W_P_flat @ z_P(t)         (frozen W_P)
+        loss      = MSE(pr_pred, gt_precip)   (computed by the caller)
+
+    **v2 (Gamma likelihood)**   — when z_t is provided. Matches the diagram:
+        z_P(t)    = L @ z_W(t)                (SLP-only drive for the mean)
+        μ(x, t)   = softplus(W_P_flat · z_P)  (strictly positive mean)
+        k(x, t)   = softplus(W_k · z_T + b) + k_min   (Temp-driven shape, per-pixel)
+        Precip    ~ Gamma(shape=k, scale=μ/k)
+        loss      = Gamma NLL over gt_precip (returned in the tuple)
+
+    In v2, SLP drives the mean, Temp drives the shape — cleanly separated so
+    the model mirrors the GT topology from ``synthetic_data/precipitation.py``.
+    """
+
+    def __init__(
+        self,
+        n_slp_latents: int,
+        n_precip_latents: int,
+        w_p_init: np.ndarray,
+        n_temp_latents: int = 0,
+        w_k_init: "np.ndarray | None" = None,
+        k_min: float = 0.5,
+    ):
+        super().__init__()
+        if w_p_init.ndim != 3:
+            raise ValueError(f"w_p_init must be (n_precip, lat, lon); got shape {w_p_init.shape}")
+        n_p, lat, lon = w_p_init.shape
+        if n_p != n_precip_latents:
+            raise ValueError(f"w_p_init.shape[0]={n_p} but n_precip_latents={n_precip_latents}; must match.")
+        self.n_slp = n_slp_latents
+        self.n_precip = n_precip_latents
+        self.n_temp = n_temp_latents
+        self.spatial = lat * lon
+        self.k_min = float(k_min)
+
+        # Learnable z_W -> z_P mask, small-random init.
+        self.L = nn.Parameter(torch.empty(n_precip_latents, n_slp_latents))
+        nn.init.normal_(self.L, mean=0.0, std=0.1)
+
+        # Frozen decoder W_P; stored as a buffer so .to(device) moves it and state_dict saves it.
+        w_p_flat = torch.as_tensor(w_p_init.reshape(n_p, -1), dtype=torch.float32)
+        self.register_buffer("w_p_flat", w_p_flat)
+
+        # v2 Gamma-shape channel. Learnable W_k: (spatial, n_temp); initialised from
+        # GT projector when provided (so early training doesn't need to discover the
+        # shape modulation from scratch). When n_temp_latents == 0, this branch is inert.
+        if n_temp_latents > 0:
+            if w_k_init is not None:
+                if w_k_init.shape != (self.spatial, n_temp_latents):
+                    raise ValueError(f"w_k_init.shape={w_k_init.shape} but expected {(self.spatial, n_temp_latents)}")
+                w_k_tensor = torch.as_tensor(w_k_init, dtype=torch.float32)
+            else:
+                w_k_tensor = torch.empty(self.spatial, n_temp_latents)
+                nn.init.normal_(w_k_tensor, mean=0.0, std=0.1)
+            self.W_k = nn.Parameter(w_k_tensor)
+            # Shared scalar bias inside the softplus — lets us calibrate the shape floor.
+            self.log_k_bias = nn.Parameter(torch.zeros(1))
+        else:
+            self.register_parameter("W_k", None)
+            self.register_parameter("log_k_bias", None)
+
+    def forward(
+        self,
+        z_w: torch.Tensor,
+        z_t: "torch.Tensor | None" = None,
+        gt_precip: "torch.Tensor | None" = None,
+    ):
+        """
+        Compute precipitation predictions.
+
+        Args
+        ----
+        z_w : (batch, n_slp)   climate latent at the target timestep.
+        z_t : (batch, n_temp) or None   temp latent at the target timestep.
+        gt_precip : (batch, ...) or None   only consumed in v2 mode for the NLL.
+
+        Returns
+        -------
+        Legacy (z_t is None): (z_p, pr_pred, None, None)  — caller computes MSE.
+        v2    (z_t provided): (z_p, mu, k, gamma_nll)     — loss ready to add.
+        """
+        z_p = z_w @ self.L.T  # (batch, n_precip)
+
+        if z_t is None or self.W_k is None:
+            # Legacy Gaussian path.
+            pr_pred = z_p @ self.w_p_flat  # (batch, spatial)
+            return z_p, pr_pred, None, None
+
+        # v2 Gamma path.
+        eps = 1e-6
+        linear_mean = z_p @ self.w_p_flat  # (batch, spatial)
+        mu = torch.nn.functional.softplus(linear_mean) + eps
+        linear_shape = z_t @ self.W_k.T + self.log_k_bias  # broadcast (batch, spatial)
+        k = torch.nn.functional.softplus(linear_shape) + self.k_min
+
+        if gt_precip is None:
+            # Prediction-only path (e.g. rollouts) — no loss.
+            return z_p, mu, k, None
+
+        gt_flat = gt_precip.reshape(gt_precip.shape[0], -1).clamp_min(eps)
+        # Gamma NLL parameterised by (concentration=k, rate=k/mu).
+        # torch.distributions.Gamma expects rate; scale = 1/rate. Mean = concentration/rate = mu.
+        rate = k / mu
+        gamma_dist = torch.distributions.Gamma(concentration=k, rate=rate)
+        gamma_nll = -gamma_dist.log_prob(gt_flat).mean()
+        return z_p, mu, k, gamma_nll
+
+
+class TempHead(nn.Module):
+    """
+    Head that produces z_T from z_W (lag-0) and decodes to Temp observations.
+
+    This is the v2 architecture without the full dual-channel encoder surgery:
+    the encoder still takes SLP only, and z_T is produced by a learnable
+    projection of the target-timestep z_W. Downstream the same z_T also enters
+    the ``PrecipHead`` Gamma-shape channel.
+
+    Note: AR self-loops on z_T (as in the SAVAR generator) cannot be recovered
+    from a single instantaneous mapping — for that, z_T must live inside the
+    transition model. That extension requires enlarging d_z and adding a Temp
+    channel to the encoder. Deferred; head-only version below matches the
+    generator's *conditional-mean* projection z_T = L_TW · z_W + ...
+    """
+
+    def __init__(
+        self,
+        n_slp_latents: int,
+        n_temp_latents: int,
+        w_t_init: np.ndarray,
+    ):
+        super().__init__()
+        if w_t_init.ndim != 3:
+            raise ValueError(f"w_t_init must be (n_temp, lat, lon); got shape {w_t_init.shape}")
+        n_t, lat, lon = w_t_init.shape
+        if n_t != n_temp_latents:
+            raise ValueError(f"w_t_init.shape[0]={n_t} but n_temp_latents={n_temp_latents}; must match.")
+        self.n_slp = n_slp_latents
+        self.n_temp = n_temp_latents
+        self.spatial = lat * lon
+
+        # Learnable SLP → Temp mapping. Init as partial-identity + small noise so
+        # each z_T starts *tied* to one z_W with magnitude comparable to the GT
+        # `L_TW` scale (mean|abs| ~ 0.18 in our SAVAR presets). Pure N(0, 0.1)
+        # sends z_T ≈ 0, which is a bad local minimum: k(x) and temp_pred both
+        # go uniform and neither loss produces useful gradient on L_TW. See
+        # docs/MULTIVAR_V2_GUIDE.md § 9 for why this matters for identifiability.
+        L_TW_init = torch.randn(n_temp_latents, n_slp_latents) * 0.05
+        # Overlay rectangular identity block on the min(n_slp, n_temp) diagonal.
+        diag_scale = 0.3
+        diag_len = min(n_temp_latents, n_slp_latents)
+        L_TW_init[torch.arange(diag_len), torch.arange(diag_len)] += diag_scale
+        self.L_TW = nn.Parameter(L_TW_init)
+
+        # Learnable Temp decoder W_T — initialised from GT modes so recovery is faster.
+        w_t_flat = torch.as_tensor(w_t_init.reshape(n_t, -1), dtype=torch.float32)
+        self.W_T = nn.Parameter(w_t_flat.clone())
+
+    def forward(self, z_w: torch.Tensor, gt_temp: "torch.Tensor | None" = None):
+        """
+        Compute z_T and decoded Temp observations.
+
+        Args
+        ----
+        z_w : (batch, n_slp)   climate latent at the target timestep.
+        gt_temp : (batch, ...) or None   flat GT temp obs at the target time.
+
+        Returns
+        -------
+        (z_t, temp_pred, temp_mse)  — temp_mse is None when gt_temp is None.
+        """
+        z_t = z_w @ self.L_TW.T  # (batch, n_temp)
+        temp_pred = z_t @ self.W_T  # (batch, spatial)
+        if gt_temp is None:
+            return z_t, temp_pred, None
+        gt_flat = gt_temp.reshape(gt_temp.shape[0], -1)
+        temp_mse = torch.mean((temp_pred - gt_flat) ** 2)
+        return z_t, temp_pred, temp_mse
+
+
 class LatentTSDCD(nn.Module):
     """
     Differentiable Causal Discovery for time series with latent variables.
@@ -269,6 +457,7 @@ class LatentTSDCD(nn.Module):
         # gt_graph: torch.tensor = None,
         # gt_w: torch.tensor = None,
         tied_w: bool = False,
+        nonneg_decoder: bool = False,
         reduce_encoding_pos_dim: bool = False,
         fixed: bool = False,
         fixed_output_fraction: float = 1.0,
@@ -280,6 +469,16 @@ class LatentTSDCD(nn.Module):
         n_forced_latents_co2: int = 1,
         n_forced_latents_aerosol: int = 2,
         forcing_arch: str = "baseline",
+        # Phase 3: optional PrecipHead. When n_precip_latents > 0 and precip_w_init is
+        # provided, a learnable z_W -> z_P mask and a frozen W_P decoder are added.
+        n_precip_latents: int = 0,
+        precip_w_init: "np.ndarray | None" = None,
+        # v2: optional TempHead + Gamma-shape channel in PrecipHead. All three default
+        # to disabled — old configs behave identically.
+        n_temp_latents: int = 0,
+        temp_w_init: "np.ndarray | None" = None,
+        gamma_shape_projector_init: "np.ndarray | None" = None,
+        gamma_k_min: float = 0.5,
     ):
         """
         Args:
@@ -353,11 +552,62 @@ class LatentTSDCD(nn.Module):
         self.use_forced_latents = use_forced_latents
         self.n_forced_latents_co2 = n_forced_latents_co2
         self.n_forced_latents_aerosol = n_forced_latents_aerosol
+        # Single source of truth for the climate-latent count. Equals d_z when
+        # forcings are disabled (no forcing slots in z); otherwise d_z minus the
+        # CO2 + aerosol forcing slots. Use this everywhere instead of recomputing
+        # `d_z - n_co2 - n_aerosol`, which gives -1 when use_forced_latents=False.
+        if self.use_forced_latents:
+            self.n_climate_latents = self.d_z - self.n_forced_latents_co2 - self.n_forced_latents_aerosol
+        else:
+            self.n_climate_latents = self.d_z
         self.forcing_arch = forcing_arch
         self._forcing_arch_logged = False
         if self.forcing_arch == "predefined" and self.use_forced_latents:
             raise ValueError(
                 "forcing_arch='predefined' requires use_forced_latents=False and d_z to include only climate latents."
+            )
+
+        # Phase 3 — optional PrecipHead. Constructed only when both knobs supply.
+        # v2 mode is auto-triggered when n_temp_latents > 0 AND gamma_shape_projector_init
+        # is provided — that adds the Temp-driven Gamma-shape channel inside PrecipHead.
+        self.n_precip_latents = n_precip_latents
+        self.n_temp_latents = n_temp_latents
+        self.gamma_k_min = gamma_k_min
+        self.precip_head = None
+        self.temp_head = None
+        if n_precip_latents > 0 and precip_w_init is not None:
+            n_climate_latents = self.n_climate_latents
+            # v2 auto-detection: if Temp is on AND we have a Gamma-shape projector,
+            # tell PrecipHead the n_temp count + init W_k so it uses the Gamma path.
+            v2_gamma = n_temp_latents > 0 and gamma_shape_projector_init is not None
+            self.precip_head = PrecipHead(
+                n_slp_latents=n_climate_latents,
+                n_precip_latents=n_precip_latents,
+                w_p_init=precip_w_init,
+                n_temp_latents=n_temp_latents if v2_gamma else 0,
+                w_k_init=gamma_shape_projector_init if v2_gamma else None,
+                k_min=gamma_k_min,
+            )
+            logger.info(
+                "[PrecipHead] enabled: n_slp_latents=%d, n_precip_latents=%d, w_p shape=%s, gamma_v2=%s",
+                n_climate_latents,
+                n_precip_latents,
+                precip_w_init.shape,
+                v2_gamma,
+            )
+
+        # v2 — optional TempHead. Requires an initialisation for W_T (the Temp decoder).
+        if n_temp_latents > 0 and temp_w_init is not None:
+            self.temp_head = TempHead(
+                n_slp_latents=self.n_climate_latents,
+                n_temp_latents=n_temp_latents,
+                w_t_init=temp_w_init,
+            )
+            logger.info(
+                "[TempHead] enabled: n_slp_latents=%d, n_temp_latents=%d, w_t shape=%s",
+                self.n_climate_latents,
+                n_temp_latents,
+                temp_w_init.shape,
             )
 
         if self.instantaneous:
@@ -450,6 +700,7 @@ class LatentTSDCD(nn.Module):
                 n_forced_latents_aerosol=self.n_forced_latents_aerosol,
                 d_y_co2_spatial=d_y_co2_spatial,
                 d_y_aerosol_spatial=d_y_aerosol_spatial,
+                nonneg_decoder=nonneg_decoder,
             )
 
         # if debug_gt_w:
@@ -467,6 +718,8 @@ class LatentTSDCD(nn.Module):
                 self.position_embedding_dim,
                 d_y_co2=self.d_y_co2 if self.use_exogenous else 0,
                 d_y_aerosol=self.d_y_aerosol if self.use_exogenous else 0,
+                n_forced_latents_co2=self.n_forced_latents_co2 if self.use_forced_latents else 0,
+                n_forced_latents_aerosol=self.n_forced_latents_aerosol if self.use_forced_latents else 0,
             )
         else:
             self.transition_model = TransitionModel(
@@ -525,7 +778,7 @@ class LatentTSDCD(nn.Module):
         # Handle forced latents if enabled
         if self.use_forced_latents and y_co2 is not None and y_aerosol is not None:
             # Calculate number of climate latents
-            n_climate_latents = self.d_z - self.n_forced_latents_co2 - self.n_forced_latents_aerosol
+            n_climate_latents = self.n_climate_latents
 
             # y_co2 shape: (batch_size, tau+1, spatial_dim) - NOW SPATIAL like aerosol!
             # y_aerosol shape: (batch_size, tau+1, spatial_dim)
@@ -698,12 +951,9 @@ class LatentTSDCD(nn.Module):
         mu = torch.zeros(z.size(0), self.d, self.d_x)  # px_mu to be filled
         std = torch.zeros(z.size(0), self.d, self.d_x)  # px_std to be filled
 
-        # Only use climate latents for observation decoding (forcing latents excluded)
-        if self.use_forced_latents:
-            n_climate = self.d_z - self.n_forced_latents_co2 - self.n_forced_latents_aerosol
-            z_for_decode = z[:, :, :n_climate]  # Shape: (batch, d, n_climate)
-        else:
-            z_for_decode = z
+        # Only use climate latents for observation decoding (forcing latents excluded).
+        # self.n_climate_latents == d_z when forcings are off, so the slice is a no-op then.
+        z_for_decode = z[:, :, : self.n_climate_latents]
 
         # TODO: Can we remove this for loop
         for i in range(self.d):
@@ -728,7 +978,7 @@ class LatentTSDCD(nn.Module):
 
         return mu, std
 
-    def forward(self, x, y, gt_z, iteration, xi=None, y_co2=None, y_aerosol=None):
+    def forward(self, x, y, gt_z, iteration, xi=None, y_co2=None, y_aerosol=None, gt_precip=None, gt_temp=None):
         """Full forward pass: encode, transition, decode, and compute ELBO.
 
         Args:
@@ -754,7 +1004,7 @@ class LatentTSDCD(nn.Module):
         encoded_forcing_mu = None
         if self.use_forced_latents and y_co2 is not None and y_aerosol is not None:
             # Extract encoded forcing latent means from q_mu_y
-            n_climate_latents = self.d_z - self.n_forced_latents_co2 - self.n_forced_latents_aerosol
+            n_climate_latents = self.n_climate_latents
             # q_mu_y shape: (batch, d, d_z), we want forcing latents from first feature dimension
             encoded_forcing_mu = q_mu_y[:, 0, n_climate_latents:]  # Shape: (batch, n_forced_latents_total)
 
@@ -806,7 +1056,7 @@ class LatentTSDCD(nn.Module):
 
         if self.use_forced_latents and y_co2 is not None and y_aerosol is not None:
             # Extract forcing latents from z (last timestep, first feature dimension, forcing latent indices)
-            n_climate_latents = self.d_z - self.n_forced_latents_co2 - self.n_forced_latents_aerosol
+            n_climate_latents = self.n_climate_latents
             forcing_arch = getattr(self, "forcing_arch", "baseline")
             if forcing_arch == "baseline":
                 if not self._forcing_arch_logged:
@@ -840,6 +1090,34 @@ class LatentTSDCD(nn.Module):
                 forcing_recons_loss_co2 = torch.mean((forcing_co2_recons - y_co2_target) ** 2)
                 forcing_recons_loss_aerosol = torch.mean((forcing_aerosol_recons - y_aerosol_target) ** 2)
 
+        # Phase 3 — precip reconstruction loss via PrecipHead. Uses z_W from the
+        # encoder posterior at the target time (matches the lag=0 convention used
+        # during data gen). v2: if TempHead is present, compute z_T from z_W first
+        # and pass it into PrecipHead for the Gamma-shape channel.
+        # No-op when the head isn't constructed or no gt_precip.
+        precip_recons_loss = torch.tensor(0.0, device=x.device)
+        temp_recons_loss = torch.tensor(0.0, device=x.device)
+        z_t_target = None
+        if self.temp_head is not None:
+            n_climate_latents = self.n_climate_latents
+            z_w_target = q_mu_y[:, 0, :n_climate_latents]
+            z_t_target, _temp_pred, temp_mse = self.temp_head(z_w_target, gt_temp)
+            if temp_mse is not None:
+                temp_recons_loss = temp_mse
+        if self.precip_head is not None and gt_precip is not None:
+            n_climate_latents = self.n_climate_latents
+            # q_mu_y: (batch, d, d_z); SAVAR has d=1 so we take feature dim 0.
+            z_w_target = q_mu_y[:, 0, :n_climate_latents]
+            _z_p, pr_out_a, k_or_none, gamma_nll = self.precip_head(z_w_target, z_t=z_t_target, gt_precip=gt_precip)
+            if gamma_nll is not None:
+                # v2 Gamma NLL path.
+                precip_recons_loss = gamma_nll
+            else:
+                # Legacy Gaussian MSE path.
+                pr_pred = pr_out_a
+                gt_flat = gt_precip.reshape(gt_precip.shape[0], -1)
+                precip_recons_loss = torch.mean((pr_pred - gt_flat) ** 2)
+
         return (
             elbo,
             recons,
@@ -848,6 +1126,8 @@ class LatentTSDCD(nn.Module):
             forcing_recons_loss_co2,
             forcing_recons_loss_aerosol,
             encoded_forcing_mu,
+            precip_recons_loss,
+            temp_recons_loss,
         )
 
     # def predict(self, x, y):
@@ -1147,6 +1427,7 @@ class LinearAutoEncoder(nn.Module):
         n_forced_latents_aerosol=4,
         d_y_co2_spatial=None,
         d_y_aerosol_spatial=None,
+        nonneg_decoder=False,
     ):
         super().__init__()
         self.d_y_co2 = d_y_co2
@@ -1163,6 +1444,13 @@ class LinearAutoEncoder(nn.Module):
         self.use_forced_latents = use_forced_latents
         self.n_forced_latents_co2 = n_forced_latents_co2
         self.n_forced_latents_aerosol = n_forced_latents_aerosol
+        self.nonneg_decoder = nonneg_decoder
+        # Single source of truth for the climate-latent count (mirrors LatentTSDCD).
+        # == d_z when forcings are off; otherwise d_z minus the forcing slots.
+        if use_forced_latents:
+            self.n_climate_latents = d_z - n_forced_latents_co2 - n_forced_latents_aerosol
+        else:
+            self.n_climate_latents = d_z
 
         unif = (1 - 0.1) * torch.rand(size=(d, d_x, d_z)) + 0.1
         self.w = nn.Parameter(unif / torch.as_tensor(d_z))
@@ -1174,8 +1462,6 @@ class LinearAutoEncoder(nn.Module):
         self.logvar_decoder = nn.Parameter(torch.ones(d_x) * -1)
 
         if use_forced_latents:
-            self.n_climate_latents = d_z - n_forced_latents_co2 - n_forced_latents_aerosol
-
             # CO2 forcing encoder: linear projection (uses real spatial dim, not MLP conditioning dim)
             self.co2_forcing_encoder_mu = nn.Linear(self.d_y_co2_spatial, n_forced_latents_co2)
             self.co2_forcing_encoder_logvar = nn.Parameter(torch.ones(n_forced_latents_co2) * -1)
@@ -1194,8 +1480,24 @@ class LinearAutoEncoder(nn.Module):
         else:
             return self.w_encoder
 
+    def _climate_w(self):
+        """
+        Return self.w with CDSD non-negativity applied to the CLIMATE columns when enabled.
+
+        Forcing columns are left unconstrained (they're not used for x reconstruction in use_forced_latents mode
+        anyway). Used in both forward (decode) and getters so the model sees and the plotter sees the same matrix.
+        """
+        if not self.nonneg_decoder:
+            return self.w
+        n_climate = self.n_climate_latents
+        if n_climate == self.d_z:
+            return torch.relu(self.w)
+        climate = torch.relu(self.w[:, :, :n_climate])
+        forcing = self.w[:, :, n_climate:]
+        return torch.cat([climate, forcing], dim=2)
+
     def get_w_decoder(self):
-        return self.w
+        return self._climate_w()
 
     def get_w_co2(self):
         if self.use_forced_latents:
@@ -1254,7 +1556,7 @@ class LinearAutoEncoder(nn.Module):
         return mu, self.logvar_encoder
 
     def decode(self, z, i, forcing_co2=None, forcing_aerosol=None):
-        w = self.w[i]
+        w = self._climate_w()[i]
         # When using forced latents, z only contains climate latents (sliced by caller).
         # Use only the corresponding climate columns of w.
         if self.use_forced_latents and z.shape[-1] < w.shape[-1]:
@@ -1726,6 +2028,9 @@ class TransitionModelParamSharing(nn.Module):
         embedding_dim: int = 100,
         d_y_co2: int = 0,
         d_y_aerosol: int = 0,
+        n_forced_latents_co2: int = 0,
+        n_forced_latents_aerosol: int = 0,
+        gate_raw_forcings_by_mask: bool = True,
     ):
         """
         Args:
@@ -1735,11 +2040,20 @@ class TransitionModelParamSharing(nn.Module):
             num_layers: number of layers for the neural networks
             num_hidden: number of hidden units
             num_output: number of outputs
+            n_forced_latents_co2: number of CO2 source latents in z (their column indices in mask)
+            n_forced_latents_aerosol: number of aerosol source latents in z
+            gate_raw_forcings_by_mask: if True, raw forcing inputs are multiplied by the
+                corresponding forcing→climate mask slice before concatenation. Closes the
+                back-channel that would otherwise let forcings reach climate targets even
+                when the mask says "no edge", so the mask actually controls forcing influence.
         """
 
         super().__init__()
         self.d_y_co2 = d_y_co2
         self.d_y_aerosol = d_y_aerosol
+        self.n_forced_latents_co2 = n_forced_latents_co2
+        self.n_forced_latents_aerosol = n_forced_latents_aerosol
+        self.gate_raw_forcings_by_mask = gate_raw_forcings_by_mask
         self.d = d  # number of variables
         self.d_z = d_z
         self.tau = tau
@@ -1784,6 +2098,26 @@ class TransitionModelParamSharing(nn.Module):
         if forcing_co2 is not None and forcing_aerosol is not None:
             forcing_co2_expanded = forcing_co2.unsqueeze(1).expand(-1, self.d_z, -1)
             forcing_aerosol_expanded = forcing_aerosol.unsqueeze(1).expand(-1, self.d_z, -1)
+            # Gate raw forcings by the corresponding mask block so the back-channel
+            # (raw forcing concat) honours the same causal structure as the latent
+            # path. Without this, forcing→climate mask entries are decorative —
+            # zeroing them costs nothing because forcings still reach climate via
+            # the raw concat. mask shape inside forward is (B, tau, d_z, d_z):
+            # rows=target, cols=source. Climate targets get the gate; forcing targets
+            # keep gate=1 so they can still see their own observed signal.
+            if self.gate_raw_forcings_by_mask and (self.n_forced_latents_co2 > 0 or self.n_forced_latents_aerosol > 0):
+                n_climate = self.d_z - self.n_forced_latents_co2 - self.n_forced_latents_aerosol
+                co2_src_end = n_climate + self.n_forced_latents_co2
+                # Per-target gates: max over (tau, forcing-source-cols).
+                co2_gate_climate = mask[:, :, :n_climate, n_climate:co2_src_end].amax(dim=(1, 3))
+                aer_gate_climate = mask[:, :, :n_climate, co2_src_end : self.d_z].amax(dim=(1, 3))
+                ones_forcing = torch.ones(
+                    z.shape[0], self.d_z - n_climate, device=z.device, dtype=co2_gate_climate.dtype
+                )
+                co2_gate = torch.cat([co2_gate_climate, ones_forcing], dim=1).unsqueeze(-1)
+                aer_gate = torch.cat([aer_gate_climate, ones_forcing], dim=1).unsqueeze(-1)
+                forcing_co2_expanded = forcing_co2_expanded * co2_gate
+                forcing_aerosol_expanded = forcing_aerosol_expanded * aer_gate
             z_ = torch.cat((masked_z, embedded_z, forcing_co2_expanded, forcing_aerosol_expanded), dim=2)
         else:
             z_ = torch.cat((masked_z, embedded_z), dim=2)

@@ -15,6 +15,7 @@ Workflow
 5. Hand both to ``TrainingLatent`` which runs the ALM optimisation loop.
 6. Compute and save final metrics (SHD, precision, recall, MCC).
 """
+
 import json
 import logging
 import os
@@ -49,6 +50,7 @@ torch.set_warn_always(False)
 kwargs = DistributedDataParallelKwargs(find_unused_parameters=True)
 accelerator = Accelerator(kwargs_handlers=[kwargs], log_with="wandb")
 
+
 class Bunch:
     """A class that has one variable for each entry of a dictionary."""
 
@@ -59,9 +61,7 @@ class Bunch:
         return self.__dict__
 
 
-def main(
-    experiment_params, data_params, train_params, model_params, optim_params, plot_params, savar_params
-):
+def main(experiment_params, data_params, train_params, model_params, optim_params, plot_params, savar_params):
     """Build the datamodule, model, and trainer, then run the full training loop.
 
     Parameters
@@ -174,11 +174,11 @@ def main(
             plot_original_data=savar_params.plot_original_data,
             use_separate_forcings=savar_params.use_separate_forcings,
             forcing_amplification=savar_params.forcing_amplification,
-            aerosol_scale = savar_params.aerosol_scale,
-            aerosol_spatial_contrast = savar_params.aerosol_spatial_contrast,
-            aerosol_ramp_up_time = savar_params.aerosol_ramp_up_time,
-            aerosol_peak_time = savar_params.aerosol_peak_time,
-            aerosol_decline_time = savar_params.aerosol_decline_time,
+            aerosol_scale=savar_params.aerosol_scale,
+            aerosol_spatial_contrast=savar_params.aerosol_spatial_contrast,
+            aerosol_ramp_up_time=savar_params.aerosol_ramp_up_time,
+            aerosol_peak_time=savar_params.aerosol_peak_time,
+            aerosol_decline_time=savar_params.aerosol_decline_time,
             # Forcing causal structure parameters
             n_co2_latents=savar_params.n_co2_latents,
             n_aerosol_latents=savar_params.n_aerosol_latents,
@@ -189,6 +189,22 @@ def main(
             scenario_overrides=savar_params.scenario_overrides,
             scenario_amplitude_scale=savar_params.scenario_amplitude_scale,
             aerosol_timing_stagger=savar_params.aerosol_timing_stagger,
+            enable_precip=savar_params.enable_precip,
+            # v2: forward Temperature + Gamma + slow-dynamics knobs so the
+            # datamodule's hparams pick them up, the SAVAR cache-key gets its
+            # _temp3_slow2000 suffix, and generation actually produces temp.npy.
+            enable_temp=savar_params.enable_temp,
+            n_temp_latents=savar_params.n_temp_latents,
+            temp_ar_diag_range=savar_params.temp_ar_diag_range,
+            temp_slp_effect_strength=savar_params.temp_slp_effect_strength,
+            temp_co2_effect_strength=savar_params.temp_co2_effect_strength,
+            temp_aerosol_effect_strength=savar_params.temp_aerosol_effect_strength,
+            gamma_k_min=savar_params.gamma_k_min,
+            gamma_shape_kernel_scale=savar_params.gamma_shape_kernel_scale,
+            enable_slow_dynamics=savar_params.enable_slow_dynamics,
+            slow_drift_correlation_time=savar_params.slow_drift_correlation_time,
+            slow_drift_amplitude=savar_params.slow_drift_amplitude,
+            slow_variance_amplitude=savar_params.slow_variance_amplitude,
         )
         datamodule.setup()
 
@@ -202,45 +218,46 @@ def main(
     # With instantaneous connections we include the current time step (tau + 1);
     # the neighbourhood spans tau_neigh steps on each side plus the centre (2*tau_neigh + 1).
     if model_params.instantaneous:
-        num_input = d * (experiment_params.tau + 1) 
+        num_input = d * (experiment_params.tau + 1)
     else:
-        num_input = d * (experiment_params.tau) 
+        num_input = d * (experiment_params.tau)
 
-    # set the model
+        # set the model
         model = LatentTSDCD(
             num_layers=model_params.num_layers,
             num_hidden=model_params.num_hidden,
             num_input=num_input,
             num_output=2,  # 2 outputs per latent: mean and variance of a Gaussian distribution
-        num_layers_mixing=model_params.num_layers_mixing,
-        num_hidden_mixing=model_params.num_hidden_mixing,
-        position_embedding_dim=model_params.position_embedding_dim,
-        reduce_encoding_pos_dim=model_params.reduce_encoding_pos_dim,
-        transition_param_sharing=model_params.transition_param_sharing,
-        position_embedding_transition=model_params.position_embedding_transition,
-        coeff_kl=optim_params.coeff_kl,
-        d=d,
-        #Here, everything hardcoded to gaussian because GEV leads to Nan... TBD
-        distr_z0="gaussian",
-        distr_encoder="gaussian",
-        distr_transition="gaussian",
-        distr_decoder="gaussian",
-        d_x=experiment_params.d_x,
-        d_z=experiment_params.d_z,
-        tau=experiment_params.tau,
-        instantaneous=model_params.instantaneous,
-        nonlinear_dynamics=model_params.nonlinear_dynamics,
-        nonlinear_mixing=model_params.nonlinear_mixing,
-        # no_gt=gt_params.no_gt,
-        # debug_gt_graph=gt_params.debug_gt_graph,
-        # debug_gt_z=gt_params.debug_gt_z,
-        # debug_gt_w=gt_params.debug_gt_w,
-        # gt_w=data_loader.gt_w,
-        # gt_graph=data_loader.gt_graph,
-        tied_w=model_params.tied_w,
-        # also
-        fixed=model_params.fixed,
-        fixed_output_fraction=model_params.fixed_output_fraction,
+            num_layers_mixing=model_params.num_layers_mixing,
+            num_hidden_mixing=model_params.num_hidden_mixing,
+            position_embedding_dim=model_params.position_embedding_dim,
+            reduce_encoding_pos_dim=model_params.reduce_encoding_pos_dim,
+            transition_param_sharing=model_params.transition_param_sharing,
+            position_embedding_transition=model_params.position_embedding_transition,
+            coeff_kl=optim_params.coeff_kl,
+            d=d,
+            # Here, everything hardcoded to gaussian because GEV leads to Nan... TBD
+            distr_z0="gaussian",
+            distr_encoder="gaussian",
+            distr_transition="gaussian",
+            distr_decoder="gaussian",
+            d_x=experiment_params.d_x,
+            d_z=experiment_params.d_z,
+            tau=experiment_params.tau,
+            instantaneous=model_params.instantaneous,
+            nonlinear_dynamics=model_params.nonlinear_dynamics,
+            nonlinear_mixing=model_params.nonlinear_mixing,
+            # no_gt=gt_params.no_gt,
+            # debug_gt_graph=gt_params.debug_gt_graph,
+            # debug_gt_z=gt_params.debug_gt_z,
+            # debug_gt_w=gt_params.debug_gt_w,
+            # gt_w=data_loader.gt_w,
+            # gt_graph=data_loader.gt_graph,
+            tied_w=model_params.tied_w,
+            nonneg_decoder=model_params.nonneg_decoder,
+            # also
+            fixed=model_params.fixed,
+            fixed_output_fraction=model_params.fixed_output_fraction,
             use_exogenous=model_params.use_exogenous,
             d_y_co2=model_params.d_y_co2,
             d_y_aerosol=model_params.d_y_aerosol,
@@ -248,6 +265,15 @@ def main(
             n_forced_latents_co2=model_params.n_forced_latents_co2,
             n_forced_latents_aerosol=model_params.n_forced_latents_aerosol,
             forcing_arch=model_params.forcing_arch,
+            # Phase 3: pass W_P / n_precip_latents only when both are available.
+            n_precip_latents=model_params.n_precip_latents,
+            precip_w_init=getattr(datamodule, "precip_w", None),
+            # v2: Temp head + Gamma-shape channel. Values default to None/0 in the
+            # model constructor, so old configs behave identically.
+            n_temp_latents=getattr(model_params, "n_temp_latents", 0),
+            temp_w_init=getattr(datamodule, "temp_w", None),
+            gamma_shape_projector_init=getattr(datamodule, "gt_gamma_shape_projector", None),
+            gamma_k_min=getattr(savar_params, "gamma_k_min", 0.5),
         )
 
     # Make folder to save run results
@@ -262,7 +288,7 @@ def main(
 
     start_name = "VALID" if optim_params.udpate_ALM_using_valid else "FALSE"
     second_name_name = "NLL" if optim_params.udpate_ALM_using_nll else "AUG"
-    
+
     if data_params.in_var_ids[0] == "savar":
         name = f"savar_{savar_params.linearity}_{savar_params.is_forced}_{savar_params.difficulty}_{savar_params.n_per_col**2}_nlinmix_{model_params.nonlinear_mixing}_nlindyn_{model_params.nonlinear_dynamics}_tau_{experiment_params.tau}_z_{experiment_params.d_z}_futt_{experiment_params.future_timesteps}_ldec_{optim_params.loss_decay_future_timesteps}_lr_{train_params.lr}_bs_{data_params.batch_size}_ormuin_{optim_params.ortho_mu_init}_spmuin_{optim_params.sparsity_mu_init}_spth_{optim_params.sparsity_upper_threshold}_nummix_hid_{model_params.num_hidden_mixing}_{model_params.num_layers_mixing}_{model_params.num_hidden}_{model_params.num_layers}_embdim_{model_params.position_embedding_dim}_trparamsh_{model_params.transition_param_sharing}_posembdimtr_{model_params.position_embedding_transition}"
     else:
@@ -318,11 +344,11 @@ def main(
 
     valid_loss = trainer.train_with_QPM()
 
-    if data_params.in_var_ids[0] == "savar": 
+    if data_params.in_var_ids[0] == "savar":
 
         # save final results, (MSE)
         metrics = {}
-            
+
         adj = trainer.model.get_adj().cpu().detach().numpy()
         modes_inferred = trainer.model.autoencoder.get_w_decoder().cpu().detach().numpy()
         adj_gt = datamodule.savar_gt_adj
@@ -332,40 +358,90 @@ def main(
         # permute_matrices assumes a 1:1 match between inferred latents and GT modes.
         # With use_forced_latents, the model has extra CO2/aerosol latents beyond the
         # climate modes in modes_gt, so the Hungarian permutation can't index the full adj.
-        if modes_inferred.shape[0] != modes_gt.shape[0]:
+        # Skip the climate-graph block but still compute precip metrics + write JSON.
+        skip_climate_graph = modes_inferred.shape[0] != modes_gt.shape[0]
+        if skip_climate_graph:
             logger.warning(
-                "Skipping final graph-recovery metrics: %d inferred latents vs %d GT modes "
-                "(forcing latents present). Plots and trained model are unaffected.",
-                modes_inferred.shape[0], modes_gt.shape[0],
+                "Skipping climate graph-recovery metrics: %d inferred latents vs %d GT modes "
+                "(forcing latents present). Precipitation metrics and plots are unaffected.",
+                modes_inferred.shape[0],
+                modes_gt.shape[0],
             )
-            return
+        else:
+            adj_permuted = permute_matrices(
+                experiment_params.lat,
+                experiment_params.lon,
+                modes_inferred,
+                modes_gt,
+                adj,
+                tau,
+            )
 
-        adj_permuted = permute_matrices(
-            experiment_params.lat,
-            experiment_params.lon,
-            modes_inferred,
-            modes_gt,
-            adj,
-            tau,
-        )
+            metrics["shd"] = str(shd(adj_permuted, adj_gt))
+            precision, recall = precision_recall(adj_permuted, adj_gt)
+            metrics["precision"], metrics["recall"] = str(precision), str(recall)
+            errors = edge_errors(adj_permuted, adj_gt)
+            metrics["tp"] = str(errors["tp"])
+            metrics["fp"] = str(errors["fp"])
+            metrics["tn"] = str(errors["tn"])
+            metrics["fn"] = str(errors["fn"])
+            metrics["f1_score"] = str((2 * precision * recall) / (precision + recall))
+            metrics["n_edge_adj_gt"] = str(np.sum(adj_gt))
+            metrics["n_edge_adj_permuted"] = str(np.sum(adj_permuted))
 
-        # adj_permuted = adj_permuted[::-1]
-
-        metrics["shd"] = str(shd(adj_permuted, adj_gt))
-        precision, recall = precision_recall(adj_permuted, adj_gt)
-        metrics["precision"], metrics["recall"] = str(precision), str(recall)
-        errors = edge_errors(adj_permuted, adj_gt)
-        metrics["tp"] = str(errors["tp"])
-        metrics["fp"] = str(errors["fp"])
-        metrics["tn"] = str(errors["tn"])
-        metrics["fn"] = str(errors["fn"])
-        metrics["f1_score"] = str((2 * precision * recall)/(precision + recall))
-        metrics["n_edge_adj_gt"] = str(np.sum(adj_gt))
-        metrics["n_edge_adj_permuted"] = str(np.sum(adj_permuted))
         metrics["execution_time"] = str(time.time() - t0)
 
         for key, val in valid_loss.items():
             metrics[key] = str(val)
+
+        # Phase 3 — save raw precip artefacts. Permutation/sign alignment is only
+        # done inside the plotter (visualisation), not here. Permutation-driven
+        # metrics (SHD/precision/recall/row_corrs against L_gt) silently fail when
+        # the cosine match is weak, so we don't compute them: trust the visual diff
+        # in precip_L_matrices.png instead.
+        precip_head = getattr(trainer.model, "precip_head", None)
+        gt_L = getattr(datamodule, "gt_precip_link_coeffs", None)
+        if precip_head is not None and gt_L is not None:
+            L_learned = precip_head.L.detach().cpu().numpy()
+            np.save(exp_path / "precip_L_learned.npy", L_learned)
+            np.save(exp_path / "precip_L_gt.npy", gt_L)
+
+            # Plotter computes its own permutation internally and skips it when
+            # the cosine quality gate fails.
+            try:
+                trainer.plotter.plot_precip_L_matrices(L_learned, gt_L, exp_path, trainer=trainer)
+                trainer.plotter.plot_precip_reconstruction(
+                    trainer, datamodule, experiment_params.lat, experiment_params.lon, exp_path
+                )
+            except Exception as e:  # noqa: BLE001
+                logger.warning("[PrecipHead] precip plotting failed: %s", e)
+
+        # v2: save learned TempHead artefacts + fire the v2 plot suite explicitly
+        # (in addition to what SavarPlotter.plot_sparsity runs at end of training).
+        # Duplicative on paths where plot_sparsity already ran, but harmless — each
+        # plot function is idempotent and guarded on artefact presence.
+        temp_head = getattr(trainer.model, "temp_head", None)
+        if temp_head is not None:
+            np.save(exp_path / "temp_L_TW_learned.npy", temp_head.L_TW.detach().cpu().numpy())
+            np.save(exp_path / "temp_W_T_learned.npy", temp_head.W_T.detach().cpu().numpy())
+            if precip_head is not None and getattr(precip_head, "W_k", None) is not None:
+                np.save(exp_path / "precip_W_k_learned.npy", precip_head.W_k.detach().cpu().numpy())
+            try:
+                if getattr(trainer, "gt_temp_field", None) is not None:
+                    trainer.plotter.plot_temp_L_matrices(trainer, exp_path)
+                    trainer.plotter.plot_temp_reconstruction(
+                        trainer, datamodule, experiment_params.lat, experiment_params.lon, exp_path,
+                    )
+                    trainer.plotter.plot_temp_mode_strength_recovered(trainer, exp_path)
+                    trainer.plotter.plot_gamma_shape(trainer, datamodule, exp_path)
+                    trainer.plotter.plot_precip_predictive_distribution(trainer, datamodule, exp_path)
+                    trainer.plotter.plot_temp_latent_forcing_response(trainer, exp_path)
+                if getattr(trainer, "gt_slow_drift", None) is not None:
+                    trainer.plotter.plot_slow_drift(trainer, exp_path)
+                    trainer.plotter.plot_slow_variance_env(trainer, exp_path)
+                    trainer.plotter.plot_psd_by_variable(trainer, exp_path)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("[v2 plots] end-of-training plotting failed: %s", e)
 
         with open(exp_path / "result_metrics.json", "w") as file:
             json.dump(metrics, file, indent=4)
@@ -400,8 +476,8 @@ def main(
     #     metrics["n_edge_learned_graph"] = np.sum(learned_graph)
     #     metrics["execution_time"] = time.time() - t0
 
-        # for key, val in valid_loss.items():
-        #     metrics[key] = val
+    # for key, val in valid_loss.items():
+    #     metrics[key] = val
 
     # assert that trainer.model is in eval mode
     if trainer.model.training:
@@ -469,12 +545,12 @@ def assert_args(
 if __name__ == "__main__":
 
     args = parse_args()
-    
+
     cwd = Path.cwd()
     root_path = cwd.parent
     config_path = root_path / f"configs"
     json_path = config_path / args.config_path
-    
+
     with open(json_path, "r") as f:
         params = json.load(f)
     config_obj_list = update_config_withparse(params, args)
@@ -488,7 +564,9 @@ if __name__ == "__main__":
     logger.info("new exp path: %s", params["exp_params"]["exp_path"])
 
     # get directory of project via current file (aka .../climatem/scripts/main_picabu.py)
-    params["data_params"]["icosahedral_coordinates_path"] = params["data_params"]["icosahedral_coordinates_path"].replace("$CLIMATEMDIR", root_path.absolute().as_posix())
+    params["data_params"]["icosahedral_coordinates_path"] = params["data_params"][
+        "icosahedral_coordinates_path"
+    ].replace("$CLIMATEMDIR", root_path.absolute().as_posix())
     logger.info("new icosahedron path: %s", params["data_params"]["icosahedral_coordinates_path"])
 
     experiment_params = expParams(**params["exp_params"])
@@ -500,30 +578,40 @@ if __name__ == "__main__":
     plot_params = plotParams(**params["plot_params"])
     savar_params = savarParams(**params["savar_params"])
 
-    #Overwrite arguments if using savar
+    # Overwrite arguments if using savar
     if "savar" in data_params.in_var_ids:
         experiment_params.lat = int(savar_params.comp_size * savar_params.n_per_col)
         experiment_params.lon = int(savar_params.comp_size * savar_params.n_per_col)
         experiment_params.d_x = int(experiment_params.lat * experiment_params.lon)
         plot_params.savar = True
 
-        #Below is coherent with savar data generation 
+        # Below is coherent with savar data generation
         if savar_params.use_correct_hyperparams:
-            n_climate_latents = int(savar_params.n_per_col**2)
+            n_climate_latents = int(savar_params.n_per_col**2) + int(savar_params.n_extra_climate_latents)
             if model_params.use_forced_latents:
-                experiment_params.d_z = n_climate_latents + model_params.n_forced_latents_co2 + model_params.n_forced_latents_aerosol
+                experiment_params.d_z = (
+                    n_climate_latents + model_params.n_forced_latents_co2 + model_params.n_forced_latents_aerosol
+                )
             else:
                 experiment_params.d_z = n_climate_latents
             if not savar_params.is_forced:
                 model_params.use_exogenous = False
             if savar_params.difficulty == "easy":
-                optim_params.sparsity_upper_threshold = 1/(experiment_params.d_z*experiment_params.tau) #expected N out of N^2*tau total links
+                optim_params.sparsity_upper_threshold = 1 / (
+                    experiment_params.d_z * experiment_params.tau
+                )  # expected N out of N^2*tau total links
             if savar_params.difficulty == "med_easy":
-                optim_params.sparsity_upper_threshold = 2/(experiment_params.d_z*experiment_params.tau) #expected 2N out of N^2*tau total links
+                optim_params.sparsity_upper_threshold = 2 / (
+                    experiment_params.d_z * experiment_params.tau
+                )  # expected 2N out of N^2*tau total links
             if savar_params.difficulty == "med_hard":
-                optim_params.sparsity_upper_threshold = 3/(experiment_params.d_z*experiment_params.tau) #expected 3N out of N^2*tau total links
+                optim_params.sparsity_upper_threshold = 3 / (
+                    experiment_params.d_z * experiment_params.tau
+                )  # expected 3N out of N^2*tau total links
             if savar_params.difficulty == "hard":
-                optim_params.sparsity_upper_threshold = (experiment_params.d_z + 1) / (2*experiment_params.d_z*experiment_params.tau) #expected N((N+1)/2) out of N^2*tau total links (N + N*(N-1)/2)
+                optim_params.sparsity_upper_threshold = (experiment_params.d_z + 1) / (
+                    2 * experiment_params.d_z * experiment_params.tau
+                )  # expected N((N+1)/2) out of N^2*tau total links (N + N*(N-1)/2)
 
     else:
         plot_params.savar = False

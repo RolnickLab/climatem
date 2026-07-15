@@ -261,10 +261,7 @@ class TrainingLatent:
 
             if self.latent:
                 # Ortho normalization only applies to climate latents
-                if model.use_forced_latents:
-                    n_climate = self.d_z - model.n_forced_latents_co2 - model.n_forced_latents_aerosol
-                else:
-                    n_climate = self.d_z
+                n_climate = getattr(model, "n_climate_latents", self.d_z)
                 self.ortho_normalization = self.d_x * n_climate
                 if self.instantaneous:
                     self.sparsity_normalization = (self.tau + 1) * self.d_z * self.d_z
@@ -287,10 +284,7 @@ class TrainingLatent:
 
         # initialize ALM/QPM for orthogonality and acyclicity constraints
         # Orthogonality constraint only applies to climate latents (not forcing latents)
-        if self.model.use_forced_latents:
-            n_climate = self.d_z - self.model.n_forced_latents_co2 - self.model.n_forced_latents_aerosol
-        else:
-            n_climate = self.d_z
+        n_climate = getattr(self.model, "n_climate_latents", self.d_z)
         self.n_climate_latents = n_climate  # Store for later use
 
         self.ALM_ortho = ALM(
@@ -589,11 +583,17 @@ class TrainingLatent:
             # Extract ground truth forcing latents for supervision
             gt_co2_latent = batch.get("gt_co2_latent", None)
             gt_aerosol_latent = batch.get("gt_aerosol_latent", None)
+            # Phase 3: precip GT at target timestep.
+            gt_precip = batch.get("gt_precip", None)
+            # v2: temp GT at target timestep (used by TempHead + Gamma-shape channel).
+            gt_temp = batch.get("gt_temp_target", None)
         else:
             # Legacy format (tuple)
             x, y = batch
             y_co2, y_aerosol = None, None
             gt_co2_latent, gt_aerosol_latent = None, None
+            gt_precip = None
+            gt_temp = None
 
         x = torch.nan_to_num(x)
         y = torch.nan_to_num(y)
@@ -605,6 +605,10 @@ class TrainingLatent:
             gt_co2_latent = torch.nan_to_num(gt_co2_latent)
         if gt_aerosol_latent is not None:
             gt_aerosol_latent = torch.nan_to_num(gt_aerosol_latent)
+        if gt_precip is not None:
+            gt_precip = torch.nan_to_num(gt_precip)
+        if gt_temp is not None:
+            gt_temp = torch.nan_to_num(gt_temp)
 
         # y = y[:, 0]
         z = None
@@ -616,6 +620,8 @@ class TrainingLatent:
         forcing_loss_co2 = torch.tensor(0.0, device=self.accelerator.device)
         forcing_loss_aerosol = torch.tensor(0.0, device=self.accelerator.device)
         forcing_latent_loss = torch.tensor(0.0, device=self.accelerator.device)
+        precip_recons_loss = torch.tensor(0.0, device=self.accelerator.device)
+        temp_recons_loss = torch.tensor(0.0, device=self.accelerator.device)
 
         # also make the proper prediction, not the reconstruction as we do above
         # With multiple future timesteps we append the prediction to x and compute the nll of next timestep etc..
@@ -630,13 +636,27 @@ class TrainingLatent:
                 forcing_co2_bis,
                 forcing_aerosol_bis,
                 forcing_latent_bis,
-            ) = self.get_nll(x_bis, y[:, k], z, y_co2, y_aerosol, gt_co2_latent, gt_aerosol_latent)
+                precip_recons_bis,
+                temp_recons_bis,
+            ) = self.get_nll(
+                x_bis,
+                y[:, k],
+                z,
+                y_co2,
+                y_aerosol,
+                gt_co2_latent,
+                gt_aerosol_latent,
+                gt_precip=gt_precip,
+                gt_temp=gt_temp,
+            )
             nll += (self.optim_params.loss_decay_future_timesteps**k) * nll_bis
             recons += (self.optim_params.loss_decay_future_timesteps**k) * recons_bis
             kl += (self.optim_params.loss_decay_future_timesteps**k) * kl_bis
             forcing_loss_co2 += (self.optim_params.loss_decay_future_timesteps**k) * forcing_co2_bis
             forcing_loss_aerosol += (self.optim_params.loss_decay_future_timesteps**k) * forcing_aerosol_bis
             forcing_latent_loss += (self.optim_params.loss_decay_future_timesteps**k) * forcing_latent_bis
+            precip_recons_loss += (self.optim_params.loss_decay_future_timesteps**k) * precip_recons_bis
+            temp_recons_loss += (self.optim_params.loss_decay_future_timesteps**k) * temp_recons_bis
             # Shall we do this if instantaneous??
             if not self.instantaneous:
                 y_pred, y_spare, z_spare, pz_mu, pz_std = self.model.predict(x_bis, y[:, k], y_co2, y_aerosol)
@@ -672,12 +692,30 @@ class TrainingLatent:
             h_acyclic = self.get_acyclicity_violation()
         h_ortho = self.get_ortho_violation(self.model.autoencoder.get_w_decoder())
 
-        # NOTE: Decoder utilization penalty is no longer applicable.
-        # With the architectural fix, forcing latents are excluded from the observation decoder
-        # (they only go through forcing decoders and the causal transition model).
-        # The penalty below was a workaround for blob patterns in forcing decoder weights,
-        # which is now fixed by excluding forcing latents from observation decoding entirely.
+        # Decoder utilization penalty — REACTIVATED for CLIMATE latents (v2 multivar).
+        # The original commit disabled this because it targeted *forcing* latents and
+        # those are no longer in the observation decoder. But dead *climate* latents
+        # remain a real failure mode: with aggressive orthogonality (mu_ortho ≥ 1e5)
+        # the model can leave one z_W latent's decoder column near-zero, so that
+        # latent carries no signal — which downstream cripples the Temp head
+        # (z_T = L_TW · z_W collapses in that direction) and the Precip Gamma head.
+        # See docs/MULTIVAR_V2_GUIDE.md § 9.
+        #
+        # Formula: sum(relu(min_norm − ||W[:, k]||)²) — penalise each climate
+        # decoder column whose L2 norm falls below `min_forcing_decoder_norm`
+        # (name inherited; applies to climate here). Coefficient is
+        # `decoder_utilization_coeff`. Only fires after ortho warmup finishes
+        # (schedule_ortho) so the two constraints don't fight during init.
         decoder_utilization_penalty = torch.tensor(0.0, device=self.accelerator.device)
+        if self.optim_params.decoder_utilization_coeff > 0 and self.iteration > self.optim_params.schedule_ortho:
+            w_decoder = self.model.autoencoder.get_w_decoder()  # (d, d_x, d_z)
+            if w_decoder.dim() == 3:
+                w_decoder = w_decoder[0]  # → (d_x, d_z)
+            n_climate = getattr(self.model, "n_climate_latents", self.model.d_z)
+            climate_decoder_norms = torch.norm(w_decoder[:, :n_climate], dim=0)  # (n_climate,)
+            min_norm_threshold = self.optim_params.min_forcing_decoder_norm
+            norm_deficit = torch.relu(min_norm_threshold - climate_decoder_norms)
+            decoder_utilization_penalty = self.optim_params.decoder_utilization_coeff * torch.sum(norm_deficit**2)
 
         # compute total loss - here we are removing the sparsity regularisation as we are usings the constraint here.
         loss = nll + connect_reg + sparsity_reg
@@ -727,6 +765,8 @@ class TrainingLatent:
                 + self.optim_params.forcing_co2_coeff * forcing_loss_co2
                 + self.optim_params.forcing_aerosol_coeff * forcing_loss_aerosol
                 + self.optim_params.forcing_latent_supervision_coeff * forcing_latent_loss
+                + self.optim_params.precip_recons_coeff * precip_recons_loss
+                + self.optim_params.temp_recons_coeff * temp_recons_loss
                 + decoder_utilization_penalty
             )
         else:
@@ -750,6 +790,8 @@ class TrainingLatent:
                 + self.optim_params.forcing_co2_coeff * forcing_loss_co2
                 + self.optim_params.forcing_aerosol_coeff * forcing_loss_aerosol
                 + self.optim_params.forcing_latent_supervision_coeff * forcing_latent_loss
+                + self.optim_params.precip_recons_coeff * precip_recons_loss
+                + self.optim_params.temp_recons_coeff * temp_recons_loss
                 + decoder_utilization_penalty
             )
         # backprop
@@ -814,6 +856,7 @@ class TrainingLatent:
         self.train_loss = loss.item()
         self.train_nll = nll.item()
         self.train_recons = recons.item()
+        self.train_precip_recons = precip_recons_loss.item()
         self.train_kl = kl.item()
         self.train_sparsity_reg = sparsity_reg.item()
         self.train_connect_reg = connect_reg.item()
@@ -840,6 +883,22 @@ class TrainingLatent:
         self.train_forcing_co2_loss = forcing_loss_co2.item()
         self.train_forcing_aerosol_loss = forcing_loss_aerosol.item()
         self.train_forcing_latent_loss = forcing_latent_loss.item()
+
+        if self.iteration % 1000 == 0:
+            _inner = getattr(self.model, "module", self.model)
+            _phead = getattr(_inner, "precip_head", None)
+            if _phead is not None:
+                with torch.no_grad():
+                    l_param = _phead.L
+                    l_grad = l_param.grad
+                    grad_norm = float(l_grad.norm().item()) if l_grad is not None else float("nan")
+                    logger.info(
+                        "[DEBUG iter %d] precip_recons=%.6f L.norm=%.4f L.grad.norm=%.4e",
+                        self.iteration,
+                        precip_recons_loss.item(),
+                        float(l_param.norm().item()),
+                        grad_norm,
+                    )
 
         # Debug logging for forcing latent supervision
         if self.iteration % 1000 == 0 and self.model.use_forced_latents:
@@ -967,6 +1026,27 @@ class TrainingLatent:
                         valid=False,
                         plot_through_time=self.plot_params.plot_through_time,
                     )
+
+                    # v2 diagnostic plots — lazy-load artefacts (idempotent, no-op
+                    # once loaded), then fire only when Temp GT is on disk.
+                    if hasattr(self.plotter, "_ensure_v2_artefacts_loaded"):
+                        self.plotter._ensure_v2_artefacts_loaded(self)
+                    if getattr(self, "gt_temp_field", None) is not None:
+                        try:
+                            self.plotter.plot_temp_reconstruction(
+                                self,
+                                self.datamodule,
+                                self.lat,
+                                self.lon,
+                                self.plots_path,
+                            )
+                            self.plotter.plot_gamma_shape(self, self.datamodule, self.plots_path)
+                            self.plotter.plot_temp_mode_strength_recovered(self, self.plots_path)
+                            # L_TW recovery fires less often to keep disk usage small.
+                            if self.iteration % (5 * self.plot_params.plot_freq) == 0:
+                                self.plotter.plot_temp_L_matrices(self, self.plots_path)
+                        except Exception as exc:
+                            logger.warning("[v2 plots @ train] failed: %s", exc, exc_info=True)
                 elif self.d == 1 or self.d == 2 or self.d == 3 or self.d == 4:
                     self.plotter.plot_compare_predictions_icosahedral(
                         x_past=x_original[:, -1, :, :].cpu().detach().numpy(),
@@ -1037,11 +1117,15 @@ class TrainingLatent:
                 # Extract ground truth forcing latents for supervision
                 gt_co2_latent = batch.get("gt_co2_latent", None)
                 gt_aerosol_latent = batch.get("gt_aerosol_latent", None)
+                gt_precip = batch.get("gt_precip", None)
+                gt_temp = batch.get("gt_temp_target", None)
             else:
                 # Legacy format (tuple)
                 x, y = batch
                 y_co2, y_aerosol = None, None
                 gt_co2_latent, gt_aerosol_latent = None, None
+                gt_precip = None
+                gt_temp = None
 
             x = torch.nan_to_num(x)
             y = torch.nan_to_num(y)
@@ -1053,6 +1137,10 @@ class TrainingLatent:
                 gt_co2_latent = torch.nan_to_num(gt_co2_latent)
             if gt_aerosol_latent is not None:
                 gt_aerosol_latent = torch.nan_to_num(gt_aerosol_latent)
+            if gt_precip is not None:
+                gt_precip = torch.nan_to_num(gt_precip)
+            if gt_temp is not None:
+                gt_temp = torch.nan_to_num(gt_temp)
 
             # x, y = next(self.data_loader_val) #.sample(self.data_loader_val.n_valid - self.data_loader_val.tau, valid=True) #Check they have these features
 
@@ -1067,6 +1155,8 @@ class TrainingLatent:
             forcing_loss_co2 = torch.tensor(0.0, device=self.accelerator.device)
             forcing_loss_aerosol = torch.tensor(0.0, device=self.accelerator.device)
             forcing_latent_loss = torch.tensor(0.0, device=self.accelerator.device)
+            precip_recons_loss = torch.tensor(0.0, device=self.accelerator.device)
+            temp_recons_loss = torch.tensor(0.0, device=self.accelerator.device)
 
             # also make the proper prediction, not the reconstruction as we do above
             # With multiple future timesteps we append the prediction to x and compute the nll of next timestep etc..
@@ -1081,13 +1171,27 @@ class TrainingLatent:
                     forcing_co2_bis,
                     forcing_aerosol_bis,
                     forcing_latent_bis,
-                ) = self.get_nll(x_bis, y[:, k], z, y_co2, y_aerosol, gt_co2_latent, gt_aerosol_latent)
+                    precip_recons_bis,
+                    temp_recons_bis,
+                ) = self.get_nll(
+                    x_bis,
+                    y[:, k],
+                    z,
+                    y_co2,
+                    y_aerosol,
+                    gt_co2_latent,
+                    gt_aerosol_latent,
+                    gt_precip=gt_precip,
+                    gt_temp=gt_temp,
+                )
                 nll += (self.optim_params.loss_decay_future_timesteps**k) * nll_bis
                 recons += (self.optim_params.loss_decay_future_timesteps**k) * recons_bis
                 kl += (self.optim_params.loss_decay_future_timesteps**k) * kl_bis
                 forcing_loss_co2 += (self.optim_params.loss_decay_future_timesteps**k) * forcing_co2_bis
                 forcing_loss_aerosol += (self.optim_params.loss_decay_future_timesteps**k) * forcing_aerosol_bis
                 forcing_latent_loss += (self.optim_params.loss_decay_future_timesteps**k) * forcing_latent_bis
+                precip_recons_loss += (self.optim_params.loss_decay_future_timesteps**k) * precip_recons_bis
+                temp_recons_loss += (self.optim_params.loss_decay_future_timesteps**k) * temp_recons_bis
                 y_pred, y_spare, z_spare, pz_mu, pz_std = self.model.predict(x_bis, y[:, k], y_co2, y_aerosol)
                 y_pred_all[:, k] = y_pred
                 x_bis = torch.cat((x_bis[:, 1:], y_pred.unsqueeze(1)), dim=1)
@@ -1208,6 +1312,7 @@ class TrainingLatent:
             self.valid_loss = nll.item() if self.optim_params.udpate_ALM_using_nll else loss.item()
             self.valid_nll = nll.item()
             self.valid_recons = recons.item()
+            self.valid_precip_recons = precip_recons_loss.item()
             self.valid_kl = kl.item()
             self.valid_sparsity_reg = sparsity_reg.item()
             self.valid_ortho_cons = h_ortho.detach()  # .detach()
@@ -1326,6 +1431,25 @@ class TrainingLatent:
                         valid=True,
                         plot_through_time=self.plot_params.plot_through_time,
                     )
+
+                    # v2 diagnostic plots on the valid pass — no-op on legacy runs.
+                    if hasattr(self.plotter, "_ensure_v2_artefacts_loaded"):
+                        self.plotter._ensure_v2_artefacts_loaded(self)
+                    if getattr(self, "gt_temp_field", None) is not None:
+                        try:
+                            self.plotter.plot_temp_reconstruction(
+                                self,
+                                self.datamodule,
+                                self.lat,
+                                self.lon,
+                                self.plots_path,
+                            )
+                            self.plotter.plot_gamma_shape(self, self.datamodule, self.plots_path)
+                            self.plotter.plot_temp_mode_strength_recovered(self, self.plots_path)
+                            if self.iteration % (5 * self.plot_params.plot_freq) == 0:
+                                self.plotter.plot_temp_L_matrices(self, self.plots_path)
+                        except Exception as exc:
+                            logger.warning("[v2 plots @ valid] failed: %s", exc, exc_info=True)
                 elif self.d == 1 or self.d == 2 or self.d == 3 or self.d == 4:
                     self.plotter.plot_compare_predictions_icosahedral(
                         x_past=x_original[:, -1, :, :].cpu().detach().numpy(),
@@ -1479,7 +1603,16 @@ class TrainingLatent:
         # print("****************************************************************************************")
 
     def get_nll(
-        self, x, y, z=None, y_co2=None, y_aerosol=None, gt_co2_latent=None, gt_aerosol_latent=None
+        self,
+        x,
+        y,
+        z=None,
+        y_co2=None,
+        y_aerosol=None,
+        gt_co2_latent=None,
+        gt_aerosol_latent=None,
+        gt_precip=None,
+        gt_temp=None,
     ) -> torch.Tensor:
         """
         Compute negative ELBO (reconstruction + KL) and forcing reconstruction losses.
@@ -1528,7 +1661,18 @@ class TrainingLatent:
             forcing_recons_loss_co2,
             forcing_recons_loss_aerosol,
             encoded_forcing_mu,
-        ) = self.model(x, y, z, self.iteration, y_co2=y_co2, y_aerosol=y_aerosol)
+            precip_recons_loss,
+            temp_recons_loss,
+        ) = self.model(
+            x,
+            y,
+            z,
+            self.iteration,
+            y_co2=y_co2,
+            y_aerosol=y_aerosol,
+            gt_precip=gt_precip,
+            gt_temp=gt_temp,
+        )
 
         # Compute forcing latent supervision loss if ground truth latents available
         forcing_latent_supervision_loss = torch.tensor(0.0, device=x.device)
@@ -1562,6 +1706,8 @@ class TrainingLatent:
             forcing_recons_loss_co2,
             forcing_recons_loss_aerosol,
             forcing_latent_supervision_loss,
+            precip_recons_loss,
+            temp_recons_loss,
         )
 
     def get_regularisation(self) -> float:
@@ -1588,15 +1734,13 @@ class TrainingLatent:
     def get_ortho_violation(self, w: torch.Tensor) -> float:
 
         if self.iteration > self.optim_params.schedule_ortho:
-            # Only apply orthogonality constraint to columns that are actually used in decoding
-            # When use_forced_latents=True, forcing latent columns are not used, so exclude them
-            if self.model.use_forced_latents:
-                n_climate = self.model.d_z - self.model.n_forced_latents_co2 - self.model.n_forced_latents_aerosol
-                w_climate = w[:, :, :n_climate]  # Only climate latent columns
-                k = n_climate
-            else:
-                w_climate = w
-                k = w.size(2)
+            # Only apply orthogonality constraint to climate columns. When forcings are
+            # enabled, the forcing columns are not used in observation decoding and would
+            # bias the ortho objective. n_climate_latents handles both cases (== d_z when
+            # forcings are off).
+            n_climate = getattr(self.model, "n_climate_latents", self.model.d_z)
+            w_climate = w[:, :, :n_climate]
+            k = n_climate
 
             i = 0
             constraint = w_climate[i].T @ w_climate[i] - torch.eye(k, device=w.device)
@@ -1632,6 +1776,17 @@ class TrainingLatent:
             # first get the adj
             adj = self.model.get_adj()
             adj = self.model.get_adj()
+
+            # Optional: down-weight forcing→climate edges so ALM doesn't prune them
+            # first. Forcing latents typically have smaller norm than climate, so without
+            # this their contribution to reconstruction is small and they get killed first.
+            forcing_weight = getattr(self.optim_params, "sparsity_forcing_weight", 1.0)
+            if forcing_weight != 1.0:
+                inner = self.model.module if hasattr(self.model, "module") else self.model
+                n_climate = getattr(inner, "n_climate_latents", inner.d_z)
+                if 0 < n_climate < inner.d_z:
+                    adj = adj.clone()
+                    adj[:, :n_climate, n_climate:] = adj[:, :n_climate, n_climate:] * forcing_weight
 
             sum_of_connections = torch.norm(adj, p=1) / self.sparsity_normalization
 
@@ -1992,9 +2147,17 @@ class TrainingLatent:
             z = None
 
             # print("First up, I will do the reconstruction effort")
-            nll, recons, kl, y_pred_recons, forcing_co2_loss, forcing_aerosol_loss, forcing_latent_supervision_loss = (
-                self.get_nll(x, y, z, y_co2, y_aerosol)
-            )
+            (
+                nll,
+                recons,
+                kl,
+                y_pred_recons,
+                forcing_co2_loss,
+                forcing_aerosol_loss,
+                forcing_latent_supervision_loss,
+                _precip_recons_loss,
+                _temp_recons_loss,
+            ) = self.get_nll(x, y, z, y_co2, y_aerosol)
 
             # ensure these are correct
             with torch.no_grad():
@@ -2156,9 +2319,17 @@ class TrainingLatent:
             z = None
 
             # print("First up, I will do the reconstruction effort")
-            nll, recons, kl, y_pred_recons, forcing_co2_loss, forcing_aerosol_loss, forcing_latent_supervision_loss = (
-                self.get_nll(x, y, z, y_co2, y_aerosol)
-            )
+            (
+                nll,
+                recons,
+                kl,
+                y_pred_recons,
+                forcing_co2_loss,
+                forcing_aerosol_loss,
+                forcing_latent_supervision_loss,
+                _precip_recons_loss,
+                _temp_recons_loss,
+            ) = self.get_nll(x, y, z, y_co2, y_aerosol)
 
             # swap
             with torch.no_grad():
