@@ -184,5 +184,14 @@ notebooks/*.npz
 notebooks/*.png
 notebooks/plots/
 notebooks/rollouts/
-
+qa4548-climate_ws
 scripts/run_single_*.txt
+
+# ilijadev specific
+*.md
+tests/
+configs/single_param_file_savar.
+scripts/run_single_*.txt
+scratch_results
+scratch_data
+workspace
