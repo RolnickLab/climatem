@@ -93,6 +93,22 @@ class SavarDataset(torch.utils.data.Dataset):
         scenario_overrides: dict = None,  # raw absolute overrides applied on top of scenario preset
         scenario_amplitude_scale: float = 1.0,  # multiplier on CO2/aerosol amplitudes for scenario
         aerosol_timing_stagger: float = 0.3,  # stagger fraction for aerosol latent timing
+        # Multi-variable SAVAR (precipitation, gated)
+        enable_precip: bool = False,
+        # Multi-variable SAVAR v2: Temperature intermediate, Gamma precip, slow dynamics.
+        # All flags default off — old configs behave identically. See docs/MULTIVAR_V2_GUIDE.md.
+        enable_temp: bool = False,
+        n_temp_latents: int = 3,
+        temp_ar_diag_range: tuple = (0.5, 0.8),
+        temp_slp_effect_strength: float = 0.4,
+        temp_co2_effect_strength: float = 0.5,
+        temp_aerosol_effect_strength: float = 0.3,
+        gamma_k_min: float = 0.5,
+        gamma_shape_kernel_scale: float = 5.0,
+        enable_slow_dynamics: bool = False,
+        slow_drift_correlation_time: int = 2000,
+        slow_drift_amplitude: float = 0.15,
+        slow_variance_amplitude: float = 0.3,
     ):
         super().__init__()
         self.output_save_dir = Path(output_save_dir)
@@ -108,6 +124,14 @@ class SavarDataset(torch.utils.data.Dataset):
                 f"_rmp_{ramp_type}_lin_{linearity}_pds_{poly_degrees}_asp_{aerosol_scale}_asc_{aerosol_spatial_contrast}"
                 f"_art_{aerosol_ramp_up_time}_apt_{aerosol_peak_time}_adt_{aerosol_decline_time}"
             )
+        # Suffix the cache key when precipitation is on, so toggling regenerates a fresh dataset.
+        if enable_precip:
+            self.savar_name = f"{self.savar_name}_precip"
+        # v2 topology changes need a fresh cache too.
+        if enable_temp:
+            self.savar_name = f"{self.savar_name}_temp{n_temp_latents}"
+        if enable_slow_dynamics:
+            self.savar_name = f"{self.savar_name}_slow{slow_drift_correlation_time}"
 
         # SAVAR data is stored in a subfolder named after the dataset
         self.savar_dataset_dir = self.output_save_dir / self.savar_name
@@ -166,6 +190,27 @@ class SavarDataset(torch.utils.data.Dataset):
         self.scenario_overrides = scenario_overrides
         self.scenario_amplitude_scale = scenario_amplitude_scale
         self.aerosol_timing_stagger = aerosol_timing_stagger
+        # Multi-variable SAVAR
+        self.enable_precip = enable_precip
+        # Multi-variable SAVAR v2 — Temperature intermediate + Gamma precip + slow dynamics
+        self.enable_temp = enable_temp
+        self.n_temp_latents_gt = n_temp_latents
+        self.temp_ar_diag_range = temp_ar_diag_range
+        self.temp_slp_effect_strength = temp_slp_effect_strength
+        self.temp_co2_effect_strength = temp_co2_effect_strength
+        self.temp_aerosol_effect_strength = temp_aerosol_effect_strength
+        self.gamma_k_min = gamma_k_min
+        self.gamma_shape_kernel_scale = gamma_shape_kernel_scale
+        self.enable_slow_dynamics = enable_slow_dynamics
+        self.slow_drift_correlation_time = slow_drift_correlation_time
+        self.slow_drift_amplitude = slow_drift_amplitude
+        self.slow_variance_amplitude = slow_variance_amplitude
+        # Populated by _load_forcing_files when enable_temp is on:
+        self.temp_field = None  # (spatial, time)
+        self.temp_w = None  # (n_temp, lat, lon)
+        self.gt_temp_link_coeffs = None  # dict{L_TT, L_TW, L_TF_co2, L_TF_aer}
+        self.gt_gamma_shape_projector = None  # (n_precip_pixels, n_temp)
+        self.gt_temp_latent = None  # (n_temp, time)
 
         if self.reload_climate_set_data:
             self._load_mode_artifacts()
@@ -509,6 +554,20 @@ class SavarDataset(torch.utils.data.Dataset):
                 scenario_overrides=self.scenario_overrides,
                 scenario_amplitude_scale=self.scenario_amplitude_scale,
                 aerosol_timing_stagger=self.aerosol_timing_stagger,
+                enable_precip=self.enable_precip,
+                # v2 additions
+                enable_temp=self.enable_temp,
+                n_temp_latents=self.n_temp_latents_gt,
+                temp_ar_diag_range=self.temp_ar_diag_range,
+                temp_slp_effect_strength=self.temp_slp_effect_strength,
+                temp_co2_effect_strength=self.temp_co2_effect_strength,
+                temp_aerosol_effect_strength=self.temp_aerosol_effect_strength,
+                gamma_k_min=self.gamma_k_min,
+                gamma_shape_kernel_scale=self.gamma_shape_kernel_scale,
+                enable_slow_dynamics=self.enable_slow_dynamics,
+                slow_drift_correlation_time=self.slow_drift_correlation_time,
+                slow_drift_amplitude=self.slow_drift_amplitude,
+                slow_variance_amplitude=self.slow_variance_amplitude,
             )
             time_steps = data.shape[1]
             data = data.T.reshape((time_steps, self.lat, self.lon))
@@ -591,6 +650,61 @@ class SavarDataset(torch.utils.data.Dataset):
             self.gt_co2_latent = None
             self.gt_aerosol_latent = None
 
+        # Phase 3 — load precipitation artefacts when enable_precip is on.
+        self.precip_field = None
+        self.precip_w = None
+        self.gt_precip_link_coeffs = None
+        if self.enable_precip:
+            pr_path = self.savar_dataset_dir / "pr.npy"
+            w_p_path = self.savar_dataset_dir / "precip_mode_weights.npy"
+            l_gt_path = self.savar_dataset_dir / "precip_link_coeffs.npy"
+            if pr_path.exists() and w_p_path.exists():
+                self.precip_field = np.load(pr_path)  # (spatial, time)
+                self.precip_w = np.load(w_p_path)  # (n_precip, lat, lon)
+                logger.info(
+                    "[PRECIP] loaded pr (%s) and W_P (%s) for Phase 3.",
+                    self.precip_field.shape,
+                    self.precip_w.shape,
+                )
+                if l_gt_path.exists():
+                    self.gt_precip_link_coeffs = np.load(l_gt_path)
+            else:
+                logger.warning(
+                    "[PRECIP] enable_precip=True but pr.npy or precip_mode_weights.npy missing; "
+                    "PrecipHead will not receive ground truth."
+                )
+
+        # v2 — load Temperature artefacts + Gamma shape projector when enable_temp is on.
+        if self.enable_temp:
+            temp_path = self.savar_dataset_dir / "temp.npy"
+            w_t_path = self.savar_dataset_dir / "temp_mode_weights.npy"
+            t_links_path = self.savar_dataset_dir / "temp_link_coeffs.npy"
+            temp_lat_path = self.savar_dataset_dir / "temp_latent_trajectory.npy"
+            w_k_path = self.savar_dataset_dir / "gamma_shape_projector.npy"
+            if temp_path.exists() and w_t_path.exists():
+                self.temp_field = np.load(temp_path)  # (spatial, time)
+                self.temp_w = np.load(w_t_path)  # (n_temp, lat, lon)
+                logger.info(
+                    "[TEMP] loaded Temp (%s) and W_T (%s) for v2.",
+                    self.temp_field.shape,
+                    self.temp_w.shape,
+                )
+                if t_links_path.exists():
+                    self.gt_temp_link_coeffs = np.load(t_links_path, allow_pickle=True).item()
+                if temp_lat_path.exists():
+                    self.gt_temp_latent = np.load(temp_lat_path)
+                if w_k_path.exists():
+                    self.gt_gamma_shape_projector = np.load(w_k_path)
+                    logger.info(
+                        "[TEMP] loaded W_k_gt (%s) for Gamma shape channel.",
+                        self.gt_gamma_shape_projector.shape,
+                    )
+            else:
+                logger.warning(
+                    "[TEMP] enable_temp=True but temp.npy or temp_mode_weights.npy missing; "
+                    "Temp head will not receive ground truth."
+                )
+
     def _reshape_data(self, data):
         """Reshape data to proper dimensions."""
         try:
@@ -640,6 +754,7 @@ class SavarDataset(torch.utils.data.Dataset):
         valid_y = np.expand_dims(valid_y, axis=1)
 
         self._extract_forcing_sequences(data, tau, ratio_train, interval_length)
+        self._extract_precip_sequences(data, tau, ratio_train, interval_length)
 
         return (train_x, train_y), (valid_x, valid_y)
 
@@ -756,6 +871,90 @@ class SavarDataset(torch.utils.data.Dataset):
         )
         logger.info("Both CO2 and aerosols are spatially varying (not averaged)")
 
+    def _extract_precip_sequences(self, data, tau, ratio_train, interval_length):
+        """
+        Extract per-batch pr targets at the target timestep (lag=0, same time as y).
+
+        Mirrors `_extract_forcing_sequences` but for precipitation. Each sequence holds
+        ``pr_field[idx]`` — the precip field at the predicted timestep — so the
+        PrecipHead can compute MSE(pr_pred, gt_precip) per sample.
+        """
+        self.gt_precip_train = None
+        self.gt_precip_valid = None
+        if not self.enable_precip or self.precip_field is None:
+            return
+
+        # pr_field has shape (spatial, time); reshape to (time, lat, lon) like SLP.
+        time_steps = self.precip_field.shape[1]
+        pr_2d = self.precip_field.T.reshape(time_steps, self.lat, self.lon)
+
+        train_list, valid_list = [], []
+        for scenario in data:
+            idx_train, idx_valid = self.split_data_by_interval(scenario, tau, ratio_train, interval_length)
+            train_list.extend([pr_2d[idx] for idx in idx_train])
+            valid_list.extend([pr_2d[idx] for idx in idx_valid])
+
+        if train_list:
+            self.gt_precip_train = np.stack(train_list).astype("float32")
+            logger.info("[PRECIP] gt_precip_train shape: %s", self.gt_precip_train.shape)
+        if valid_list:
+            self.gt_precip_valid = np.stack(valid_list).astype("float32")
+
+    def _extract_temp_sequences(self, data, tau, future_timesteps, ratio_train, interval_length):
+        """Extract Temp sequences aligned with SLP: encoder-input windows AND targets.
+
+        v2 architecture — Temp is a dual-channel encoder input. For each sample the
+        encoder consumes the last ``tau`` Temp timesteps stacked with SLP, and the
+        decoder is supervised against the Temp target at t+1..t+future.
+
+        Populates:
+          * ``gt_temp_x_train``, ``gt_temp_x_valid`` — shape (n_samples, tau, lat, lon)
+          * ``gt_temp_y_train``, ``gt_temp_y_valid`` — shape (n_samples, future_timesteps, lat, lon)
+          * ``gt_temp_target_train``, ``gt_temp_target_valid`` — shape (n_samples, lat, lon),
+            i.e. the target timestep only, mirroring how ``gt_precip_train`` is stored.
+        """
+        self.gt_temp_x_train = None
+        self.gt_temp_x_valid = None
+        self.gt_temp_y_train = None
+        self.gt_temp_y_valid = None
+        self.gt_temp_target_train = None
+        self.gt_temp_target_valid = None
+        if not self.enable_temp or self.temp_field is None:
+            return
+
+        time_steps = self.temp_field.shape[1]
+        temp_2d = self.temp_field.T.reshape(time_steps, self.lat, self.lon).astype("float32")
+
+        x_train_list, y_train_list, target_train_list = [], [], []
+        x_valid_list, y_valid_list, target_valid_list = [], [], []
+        for scenario_slp in data:
+            # split_data_by_interval is deterministic in (scenario length, tau, ratio, interval)
+            # — SLP scenarios come from the same time_len, so the indices match.
+            idx_train, idx_valid = self.split_data_by_interval(scenario_slp, tau, ratio_train, interval_length)
+            xt, yt = self.get_overlapping_sequences(temp_2d, idx_train, tau, future_timesteps)
+            xv, yv = self.get_overlapping_sequences(temp_2d, idx_valid, tau, future_timesteps)
+            x_train_list.extend(xt)
+            y_train_list.extend(yt)
+            x_valid_list.extend(xv)
+            y_valid_list.extend(yv)
+            target_train_list.extend([temp_2d[idx] for idx in idx_train])
+            target_valid_list.extend([temp_2d[idx] for idx in idx_valid])
+
+        if x_train_list:
+            self.gt_temp_x_train = np.stack(x_train_list).astype("float32")
+            self.gt_temp_y_train = np.expand_dims(np.stack(y_train_list).astype("float32"), axis=1)
+            self.gt_temp_target_train = np.stack(target_train_list).astype("float32")
+            logger.info(
+                "[TEMP] gt_temp_x_train %s, gt_temp_y_train %s, gt_temp_target_train %s",
+                self.gt_temp_x_train.shape,
+                self.gt_temp_y_train.shape,
+                self.gt_temp_target_train.shape,
+            )
+        if x_valid_list:
+            self.gt_temp_x_valid = np.stack(x_valid_list).astype("float32")
+            self.gt_temp_y_valid = np.expand_dims(np.stack(y_valid_list).astype("float32"), axis=1)
+            self.gt_temp_target_valid = np.stack(target_valid_list).astype("float32")
+
     def _generate_non_aggregated_data(self, data, tau, future_timesteps, mode, ratio_train, interval_length):
         """Generate non-aggregated causal data for training/validation or testing."""
         if mode == "train" or mode == "train+val":
@@ -782,6 +981,8 @@ class SavarDataset(torch.utils.data.Dataset):
             valid_y = np.expand_dims(valid_y, axis=1)
 
             self._extract_forcing_sequences(data, tau, ratio_train, interval_length)
+            self._extract_precip_sequences(data, tau, ratio_train, interval_length)
+            self._extract_temp_sequences(data, tau, future_timesteps, ratio_train, interval_length)
 
             return (train_x, train_y), (valid_x, valid_y)
         else:

@@ -17,13 +17,32 @@ from climatem.data_loader.savar_dataset import SavarDataset
 
 
 class CausalDataset(torch.utils.data.Dataset):
-    def __init__(self, x, y, co2_forcing=None, aerosol_forcing=None, gt_co2_latent=None, gt_aerosol_latent=None):
+    def __init__(
+        self,
+        x,
+        y,
+        co2_forcing=None,
+        aerosol_forcing=None,
+        gt_co2_latent=None,
+        gt_aerosol_latent=None,
+        gt_precip=None,
+        # v2: Temperature inputs (dual-channel encoder + Temp decoder supervision)
+        gt_temp_x=None,  # (n_samples, tau, lat*lon) — encoder-input window for Temp
+        gt_temp_y=None,  # (n_samples, future, lat*lon) — decoder target sequence
+        gt_temp_target=None,  # (n_samples, lat*lon) — target-timestep only (scalar per sample)
+    ):
         self.x = x
         self.y = y
         self.co2_forcing = co2_forcing
         self.aerosol_forcing = aerosol_forcing
         self.gt_co2_latent = gt_co2_latent
         self.gt_aerosol_latent = gt_aerosol_latent
+        # Phase 3: per-sample pr ground truth at the target timestep (lag=0).
+        self.gt_precip = gt_precip
+        # v2: temperature ground truth
+        self.gt_temp_x = gt_temp_x
+        self.gt_temp_y = gt_temp_y
+        self.gt_temp_target = gt_temp_target
 
     def __getitem__(self, index: int):
         """
@@ -31,25 +50,52 @@ class CausalDataset(torch.utils.data.Dataset):
 
         Returns:
             dict: {'x': x, 'y': y, 'co2_forcing': co2, 'aerosol_forcing': aerosol,
-                   'gt_co2_latent': gt_co2, 'gt_aerosol_latent': gt_aerosol} if forcings present
+                   'gt_co2_latent': gt_co2, 'gt_aerosol_latent': gt_aerosol,
+                   'gt_precip': pr at target time,
+                   'gt_temp_x': encoder-input Temp window,
+                   'gt_temp_y': decoder-target Temp sequence,
+                   'gt_temp_target': Temp at target time} if forcings present
             tuple: (x, y) if forcings not present
         """
-        if self.co2_forcing is not None and self.aerosol_forcing is not None:
-            result = {
-                "x": self.x[index],
-                "y": self.y[index],
-                "co2_forcing": self.co2_forcing[index],
-                "aerosol_forcing": self.aerosol_forcing[index],
-            }
-            # Add ground truth forcing latents if available
-            if self.gt_co2_latent is not None:
-                result["gt_co2_latent"] = self.gt_co2_latent[index]
-            if self.gt_aerosol_latent is not None:
-                result["gt_aerosol_latent"] = self.gt_aerosol_latent[index]
-            return result
-        else:
-            # Backward compatibility: return tuple if no forcings
+        # Return dict when ANY optional GT field is populated — not just when
+        # forcings are on. Otherwise SAVAR runs with is_forced=False silently
+        # drop gt_precip / gt_temp_target and the model never sees them (which
+        # manifests as precip_recons=0.0 in training and "tuple batch has no
+        # gt_temp" in the plotters).
+        has_any_extra = any(
+            arr is not None
+            for arr in (
+                self.co2_forcing,
+                self.aerosol_forcing,
+                self.gt_co2_latent,
+                self.gt_aerosol_latent,
+                self.gt_precip,
+                self.gt_temp_x,
+                self.gt_temp_y,
+                self.gt_temp_target,
+            )
+        )
+        if not has_any_extra:
             return self.x[index], self.y[index]
+
+        result = {"x": self.x[index], "y": self.y[index]}
+        if self.co2_forcing is not None:
+            result["co2_forcing"] = self.co2_forcing[index]
+        if self.aerosol_forcing is not None:
+            result["aerosol_forcing"] = self.aerosol_forcing[index]
+        if self.gt_co2_latent is not None:
+            result["gt_co2_latent"] = self.gt_co2_latent[index]
+        if self.gt_aerosol_latent is not None:
+            result["gt_aerosol_latent"] = self.gt_aerosol_latent[index]
+        if self.gt_precip is not None:
+            result["gt_precip"] = self.gt_precip[index]
+        if self.gt_temp_x is not None:
+            result["gt_temp_x"] = self.gt_temp_x[index]
+        if self.gt_temp_y is not None:
+            result["gt_temp_y"] = self.gt_temp_y[index]
+        if self.gt_temp_target is not None:
+            result["gt_temp_target"] = self.gt_temp_target[index]
+        return result
 
     def __len__(self):
         return len(self.x)
@@ -158,6 +204,20 @@ class CausalClimateDataModule(ClimateDataModule):
                     scenario_overrides=self.hparams.scenario_overrides,
                     scenario_amplitude_scale=self.hparams.scenario_amplitude_scale,
                     aerosol_timing_stagger=self.hparams.aerosol_timing_stagger,
+                    enable_precip=self.hparams.enable_precip,
+                    # v2: read via getattr so older hparam bundles without these keys still work
+                    enable_temp=getattr(self.hparams, "enable_temp", False),
+                    n_temp_latents=getattr(self.hparams, "n_temp_latents", 3),
+                    temp_ar_diag_range=getattr(self.hparams, "temp_ar_diag_range", (0.5, 0.8)),
+                    temp_slp_effect_strength=getattr(self.hparams, "temp_slp_effect_strength", 0.4),
+                    temp_co2_effect_strength=getattr(self.hparams, "temp_co2_effect_strength", 0.5),
+                    temp_aerosol_effect_strength=getattr(self.hparams, "temp_aerosol_effect_strength", 0.3),
+                    gamma_k_min=getattr(self.hparams, "gamma_k_min", 0.5),
+                    gamma_shape_kernel_scale=getattr(self.hparams, "gamma_shape_kernel_scale", 5.0),
+                    enable_slow_dynamics=getattr(self.hparams, "enable_slow_dynamics", False),
+                    slow_drift_correlation_time=getattr(self.hparams, "slow_drift_correlation_time", 2000),
+                    slow_drift_amplitude=getattr(self.hparams, "slow_drift_amplitude", 0.15),
+                    slow_variance_amplitude=getattr(self.hparams, "slow_variance_amplitude", 0.3),
                 )
                 self.savar_name = train_val_input4mips.savar_name
 
@@ -269,6 +329,41 @@ class CausalClimateDataModule(ClimateDataModule):
             gt_co2_latent_valid = getattr(train_val_input4mips, "gt_co2_latent_valid", None)
             gt_aerosol_latent_valid = getattr(train_val_input4mips, "gt_aerosol_latent_valid", None)
 
+            # Phase 3: precipitation targets + fixed W_P / GT link coeffs.
+            gt_precip_train = getattr(train_val_input4mips, "gt_precip_train", None)
+            gt_precip_valid = getattr(train_val_input4mips, "gt_precip_valid", None)
+            self.precip_w = getattr(train_val_input4mips, "precip_w", None)
+            self.gt_precip_link_coeffs = getattr(train_val_input4mips, "gt_precip_link_coeffs", None)
+
+            # v2: temperature encoder-input + decoder-target sequences
+            gt_temp_x_train = getattr(train_val_input4mips, "gt_temp_x_train", None)
+            gt_temp_y_train = getattr(train_val_input4mips, "gt_temp_y_train", None)
+            gt_temp_target_train = getattr(train_val_input4mips, "gt_temp_target_train", None)
+            gt_temp_x_valid = getattr(train_val_input4mips, "gt_temp_x_valid", None)
+            gt_temp_y_valid = getattr(train_val_input4mips, "gt_temp_y_valid", None)
+            gt_temp_target_valid = getattr(train_val_input4mips, "gt_temp_target_valid", None)
+            self.temp_w = getattr(train_val_input4mips, "temp_w", None)
+            self.gt_temp_link_coeffs = getattr(train_val_input4mips, "gt_temp_link_coeffs", None)
+            self.gt_gamma_shape_projector = getattr(train_val_input4mips, "gt_gamma_shape_projector", None)
+            self.gt_temp_latent = getattr(train_val_input4mips, "gt_temp_latent", None)
+
+            def _flatten_temp(arr):
+                """Reshape (n, tau_or_future, lat, lon) → (n, tau_or_future, lat*lon) to match SLP x/y."""
+                if arr is None:
+                    return None
+                if arr.ndim == 4:
+                    return arr.reshape(arr.shape[0], arr.shape[1], -1)
+                if arr.ndim == 3:
+                    return arr.reshape(arr.shape[0], -1)
+                return arr
+
+            gt_temp_x_train_flat = _flatten_temp(gt_temp_x_train)
+            gt_temp_y_train_flat = _flatten_temp(gt_temp_y_train)
+            gt_temp_target_train_flat = _flatten_temp(gt_temp_target_train)
+            gt_temp_x_valid_flat = _flatten_temp(gt_temp_x_valid)
+            gt_temp_y_valid_flat = _flatten_temp(gt_temp_y_valid)
+            gt_temp_target_valid_flat = _flatten_temp(gt_temp_target_valid)
+
             self.d = train_x.shape[2]
             self._data_train = CausalDataset(
                 train_x,
@@ -277,6 +372,10 @@ class CausalClimateDataModule(ClimateDataModule):
                 aerosol_forcing=aerosol_forcing_train,
                 gt_co2_latent=gt_co2_latent_train,
                 gt_aerosol_latent=gt_aerosol_latent_train,
+                gt_precip=gt_precip_train,
+                gt_temp_x=gt_temp_x_train_flat,
+                gt_temp_y=gt_temp_y_train_flat,
+                gt_temp_target=gt_temp_target_train_flat,
             )
             self.n_train = train_x.shape[0]
 
@@ -291,6 +390,10 @@ class CausalClimateDataModule(ClimateDataModule):
                     aerosol_forcing=aerosol_forcing_valid,
                     gt_co2_latent=gt_co2_latent_valid,
                     gt_aerosol_latent=gt_aerosol_latent_valid,
+                    gt_precip=gt_precip_valid,
+                    gt_temp_x=gt_temp_x_valid_flat,
+                    gt_temp_y=gt_temp_y_valid_flat,
+                    gt_temp_target=gt_temp_target_valid_flat,
                 )
 
             self.coordinates = train_val_input4mips.coordinates

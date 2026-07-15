@@ -105,6 +105,24 @@ class ClimateDataModule(LightningDataModule):
         scenario_overrides: Optional[dict] = None,
         scenario_amplitude_scale: float = 1.0,
         aerosol_timing_stagger: float = 0.3,
+        # Multi-variable SAVAR (precipitation)
+        enable_precip: bool = False,
+        # Multi-variable SAVAR v2: Temperature intermediate + Gamma precip + slow dynamics.
+        # These MUST be declared here so Lightning's save_hyperparameters() picks them up
+        # into self.hparams — otherwise the CausalClimateDataModule falls back to defaults
+        # (all False) and the SAVAR cache-key + generation both silently skip v2.
+        enable_temp: bool = False,
+        n_temp_latents: int = 3,
+        temp_ar_diag_range: tuple = (0.5, 0.8),
+        temp_slp_effect_strength: float = 0.4,
+        temp_co2_effect_strength: float = 0.5,
+        temp_aerosol_effect_strength: float = 0.3,
+        gamma_k_min: float = 0.5,
+        gamma_shape_kernel_scale: float = 5.0,
+        enable_slow_dynamics: bool = False,
+        slow_drift_correlation_time: int = 2000,
+        slow_drift_amplitude: float = 0.15,
+        slow_variance_amplitude: float = 0.3,
     ):
         """
         Args:
