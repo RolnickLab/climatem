@@ -6,12 +6,12 @@ from typing import Dict, List, Optional
 import matplotlib.animation as animation
 import matplotlib.pyplot as plt
 import numpy as np
+import torch
 from matplotlib.patches import Patch
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from scipy import signal
 
 from climatem.plotting.plot_model_output import Plotter
-from climatem.synthetic_data.utils import permute_matrices
 from climatem.utils import get_logger
 
 # Optional tigramite import for transfer entropy
@@ -26,6 +26,55 @@ except ImportError:
     TIGRAMITE_AVAILABLE = False
 
 logger = get_logger(__name__)
+
+
+# --- Shared alignment utility (used by v2 plot methods) --------------------
+# Kept as a module-level helper so it can also be reused/consolidated with the
+# three inline copies at lines ~721, ~1239, ~1479 in a later refactor. New v2
+# plots MUST call this rather than re-inline the pattern.
+def hungarian_align_modes(gt_modes_2d: np.ndarray, inf_modes_2d: np.ndarray, min_cos_threshold: float = 0.3):
+    """
+    Spatial-cosine Hungarian alignment between GT and inferred spatial modes.
+
+    Args
+    ----
+    gt_modes_2d : ndarray of shape (n_gt, H, W) or (n_gt, spatial)
+        Ground-truth spatial templates.
+    inf_modes_2d : ndarray of shape (n_inf, H, W) or (n_inf, spatial)
+        Inferred spatial templates.
+    min_cos_threshold : float
+        Minimum |cos| for the *worst* matched pair before we declare the whole
+        alignment reliable. Matches the 0.3 threshold used across the file.
+
+    Returns
+    -------
+    permutation : ndarray of shape (n_gt,)
+        `inf` index assigned to each `gt` row. Only valid when ``alignment_ok``.
+    signs : ndarray of shape (n_gt,)
+        +1/-1 sign to apply to the aligned inf mode (identifiability sign flip).
+    match_cos : ndarray of shape (n_gt,)
+        Signed cosine of each matched pair.
+    alignment_ok : bool
+        True iff min |match_cos| >= min_cos_threshold.
+    """
+    from scipy.optimize import linear_sum_assignment
+
+    n_gt = gt_modes_2d.shape[0]
+    n_inf = inf_modes_2d.shape[0]
+    gt_flat = gt_modes_2d.reshape(n_gt, -1)
+    inf_flat = inf_modes_2d.reshape(n_inf, -1)
+    gt_norm = np.linalg.norm(gt_flat, axis=1, keepdims=True) + 1e-12
+    inf_norm = np.linalg.norm(inf_flat, axis=1, keepdims=True) + 1e-12
+    cos = (gt_flat / gt_norm) @ (inf_flat / inf_norm).T  # (n_gt, n_inf)
+    row_ind, col_ind = linear_sum_assignment(-np.abs(cos))
+    match_cos = np.array([cos[r, c] for r, c in zip(row_ind, col_ind)])
+    permutation = np.empty(n_gt, dtype=int)
+    signs = np.ones(n_gt)
+    for r, c in zip(row_ind, col_ind):
+        permutation[r] = c
+        signs[r] = 1.0 if cos[r, c] >= 0 else -1.0
+    alignment_ok = float(np.abs(match_cos).min()) >= min_cos_threshold if match_cos.size else False
+    return permutation, signs, match_cos, alignment_ok
 
 
 class SavarPlotter(Plotter):
@@ -45,7 +94,7 @@ class SavarPlotter(Plotter):
         super().__init__()
         logger.info("Initialized SavarPlotter for synthetic data visualization")
 
-    def prepare_savar_context(self, learner):
+    def prepare_savar_context(self, learner):  # noqa: C901
         """Load the SAVAR ground-truth artifacts needed for plotting."""
         if not learner.plot_params.savar:
             return None
@@ -68,7 +117,25 @@ class SavarPlotter(Plotter):
                 f"_art_{savar_params.aerosol_ramp_up_time}_apt_{savar_params.aerosol_peak_time}_adt_{savar_params.aerosol_decline_time}"
             )
 
-        savar_dataset_dir = Path(savar_folder) / savar_fname
+        if getattr(savar_params, "enable_precip", False):
+            savar_fname = savar_fname + "_precip"
+        # v2 cache-key suffixes — MUST stay in sync with savar_dataset.py's savar_name
+        # construction, otherwise the plotter loads from a different dir than the
+        # dataset lives in. Symptom: v2 plot methods silently skip because their
+        # gt_temp_* / gt_slow_* attrs come back None.
+        if getattr(savar_params, "enable_temp", False):
+            n_temp = getattr(savar_params, "n_temp_latents", 3)
+            savar_fname = savar_fname + f"_temp{n_temp}"
+        if getattr(savar_params, "enable_slow_dynamics", False):
+            slow_tau = getattr(savar_params, "slow_drift_correlation_time", 2000)
+            savar_fname = savar_fname + f"_slow{slow_tau}"
+        # Authoritative fallback: use the dataset's own dir path when available —
+        # avoids drift between this reconstruction and savar_dataset.py.
+        savar_ds = getattr(getattr(learner, "datamodule", None), "savar", None)
+        if savar_ds is not None and hasattr(savar_ds, "savar_dataset_dir"):
+            savar_dataset_dir = Path(savar_ds.savar_dataset_dir)
+        else:
+            savar_dataset_dir = Path(savar_folder) / savar_fname
 
         # --- Load core SAVAR data ---
         modes_gt = np.load(savar_dataset_dir / "modes.npy")
@@ -203,6 +270,36 @@ class SavarPlotter(Plotter):
                     )
 
             learner._savar_gt_plots_done = True
+
+        # --- Multivar SAVAR v2: attach Temp + Gamma-shape + slow-dynamics artefacts.
+        # Every field defaults to None; downstream plot functions treat None as
+        # "artefact not available, skip cleanly". Only loaded when the files exist
+        # (they only exist when enable_temp / enable_slow_dynamics were on at gen).
+        v2_artefacts = {
+            "gt_temp_field": "temp.npy",
+            "gt_temp_modes": "temp_mode_weights.npy",
+            "gt_temp_latent": "temp_latent_trajectory.npy",
+            "gt_w_k": "gamma_shape_projector.npy",
+            "gt_slow_drift": "slow_drift_latent.npy",
+            "gt_slow_variance_env": "slow_variance_env.npy",
+        }
+        for attr, fname in v2_artefacts.items():
+            fpath = savar_dataset_dir / fname
+            if fpath.exists():
+                setattr(learner, attr, np.load(fpath))
+                logger.info("[v2 plots] loaded %s → learner.%s shape=%s", fname, attr, getattr(learner, attr).shape)
+            else:
+                setattr(learner, attr, None)
+        # temp_link_coeffs is a pickled dict — special-case it.
+        t_links_path = savar_dataset_dir / "temp_link_coeffs.npy"
+        if t_links_path.exists():
+            learner.gt_temp_link_coeffs = np.load(t_links_path, allow_pickle=True).item()
+            logger.info(
+                "[v2 plots] loaded temp_link_coeffs → learner.gt_temp_link_coeffs keys=%s",
+                list(learner.gt_temp_link_coeffs.keys()),
+            )
+        else:
+            learner.gt_temp_link_coeffs = None
 
         return modes_gt
 
@@ -533,31 +630,20 @@ class SavarPlotter(Plotter):
         logger.info(
             f"Checking for savar_params: hasattr={hasattr(learner, 'savar_params')}, is not None={getattr(learner, 'savar_params', None) is not None}"
         )
+        # Always derive the latent split from the MODEL (these indices feed model tensors).
+        # GT mode count comes from savar_params and is used only when we draw the GT side.
+        use_forced_latents = getattr(model, "use_forced_latents", False)
+        n_co2 = getattr(model, "n_forced_latents_co2", 0) if use_forced_latents else 0
+        n_aerosol = getattr(model, "n_forced_latents_aerosol", 0) if use_forced_latents else 0
+        n_climate = d_z - n_co2 - n_aerosol
+        logger.info(f"Using model split: n_co2={n_co2}, n_aerosol={n_aerosol}, n_climate={n_climate}")
         if hasattr(learner, "savar_params") and learner.savar_params is not None:
-            # Use ground truth configuration from SAVAR params
-            n_co2 = learner.savar_params.n_co2_latents
-            n_aerosol = learner.savar_params.n_aerosol_latents
-            # Get ground truth number of climate modes (n_per_col^2)
-            n_climate = learner.savar_params.n_per_col**2
-            logger.info(
-                f"Using SAVAR params (ground truth): n_co2={n_co2}, n_aerosol={n_aerosol}, n_climate={n_climate}"
-            )
-
-            # Sanity check: warn if model dimension doesn't match ground truth
-            expected_d_z = n_climate + n_co2 + n_aerosol
-            if d_z != expected_d_z:
-                logger.warning(
-                    f"Model dimension mismatch! Model has d_z={d_z} latents, "
-                    f"but ground truth has {expected_d_z} ({n_climate} climate + {n_co2} CO2 + {n_aerosol} aerosol). "
-                    f"Will plot only the first {n_climate} as climate latents."
+            n_gt_climate = learner.savar_params.n_per_col**2
+            if n_gt_climate != n_climate:
+                logger.info(
+                    f"Model has {n_climate} climate latents vs {n_gt_climate} GT modes "
+                    f"(n_extra_climate_latents={n_climate - n_gt_climate}); GT plots will use the first {n_gt_climate}."
                 )
-        else:
-            # Fall back to model configuration
-            use_forced_latents = getattr(model, "use_forced_latents", False)
-            n_co2 = getattr(model, "n_forced_latents_co2", 0) if use_forced_latents else 0
-            n_aerosol = getattr(model, "n_forced_latents_aerosol", 0) if use_forced_latents else 0
-            n_climate = d_z - n_co2 - n_aerosol
-            logger.info(f"Using model config: n_co2={n_co2}, n_aerosol={n_aerosol}, n_climate={n_climate}")
 
         # Split latent indices
         climate_indices = list(range(n_climate))
@@ -700,10 +786,13 @@ class SavarPlotter(Plotter):
         climate_recons_signed = None
         T_use = T
         use_forced = getattr(model, "use_forced_latents", False)
+        # The decoder expects the model's full climate slice, which can be larger than
+        # n_climate (the GT mode count) when spare latents are added for background.
+        model_n_climate = getattr(model, "n_climate_latents", model.d_z)
         try:
             with torch.no_grad():
                 mu, _ = autoencoder.encode(x_torch, 0)
-                z_climate = mu[:, :n_climate] if use_forced else mu
+                z_climate = mu[:, :model_n_climate] if use_forced else mu
                 x_climate, _ = autoencoder.decode(z_climate, 0)  # (T, d_x)
 
             def _project_and_sign(x_recons):
@@ -722,12 +811,35 @@ class SavarPlotter(Plotter):
         if was_training:
             autoencoder.train()
 
-        # ---- Decoder→GT spatial-peak permutation (informational; both lines use GT basis) ----
+        # ---- Decoder→GT permutation (informational; both lines use GT basis) ----
+        # Hungarian on signed spatial-cosine similarity over the model's full set of
+        # climate latents, so a spare "background" latent can be left unmatched.
+        from scipy.optimize import linear_sum_assignment
+
         w_dec = w_decoder[0] if w_decoder.ndim == 3 else w_decoder
-        modes_inferred = w_dec.reshape(lat, lon, -1).transpose(2, 0, 1)[:n_climate]
-        idx_gt = np.array([np.unravel_index(np.argmax(np.abs(m)), (lat, lon)) for m in modes_gt[:n_climate]])
-        idx_inf = np.array([np.unravel_index(np.argmax(np.abs(m)), (lat, lon)) for m in modes_inferred])
-        permutation_list = ((idx_gt[:, None, :] - idx_inf[None, :, :]) ** 2).sum(axis=2).argmin(axis=1)
+        model_n_climate = getattr(model, "n_climate_latents", model.d_z)
+        modes_inferred = w_dec.reshape(lat, lon, -1).transpose(2, 0, 1)[:model_n_climate]
+        gt_flat_match = modes_gt[:n_climate].reshape(n_climate, -1)
+        inf_flat_match = modes_inferred.reshape(model_n_climate, -1)
+        gt_norm_match = np.linalg.norm(gt_flat_match, axis=1, keepdims=True) + 1e-12
+        inf_norm_match = np.linalg.norm(inf_flat_match, axis=1, keepdims=True) + 1e-12
+        cos_match = (gt_flat_match / gt_norm_match) @ (inf_flat_match / inf_norm_match).T
+        row_ind, col_ind = linear_sum_assignment(-np.abs(cos_match))
+        match_cos = np.array([cos_match[r, c] for r, c in zip(row_ind, col_ind)])
+        permutation_list = np.empty(n_climate, dtype=int)
+        for r, c in zip(row_ind, col_ind):
+            permutation_list[r] = c
+        MIN_COS_FOR_MATCH = 0.3
+        min_cos = float(np.abs(match_cos).min())
+        if min_cos < MIN_COS_FOR_MATCH:
+            logger.warning(
+                "[climate strength permute] LOW quality alignment: min |cos|=%.3f < %.3f. "
+                "Per-GT match cosines: %s. The 'learned idx X' labels in this plot may not "
+                "reflect real mode correspondence.",
+                min_cos,
+                MIN_COS_FOR_MATCH,
+                [f"{c:+.2f}" for c in match_cos.tolist()],
+            )
 
         # ---- Slice to last_n_steps (None = all) and plot raw signed amplitude ----
         n_show = T_use if last_n_steps is None else min(last_n_steps, T_use)
@@ -1181,6 +1293,263 @@ class SavarPlotter(Plotter):
         plt.close()
         logger.info(f"Saved decoder connectivity heatmap to {fname}")
 
+    def plot_precip_L_matrices(self, L_learned, L_gt, path, thresh: float = 0.05, trainer=None):
+        """
+        Permute L_learned to GT order, plot, and (if alignment is reliable) compute metrics.
+
+        Permutation is computed here — not by the caller — so that SHD/precision/recall/ row_corrs are only reported
+        when the underlying spatial-cosine match passes a quality gate. When the gate fails, we plot the unpermuted view
+        with a warning and skip metrics (since they'd reflect a meaningless column ordering).
+        """
+        from scipy.optimize import linear_sum_assignment
+
+        path = Path(path)
+        MIN_COS_FOR_MATCH = 0.3
+
+        n_climate_inf = L_learned.shape[1]
+        n_gt = L_gt.shape[1]
+        n_match = min(n_climate_inf, n_gt)
+        L_gt_match = L_gt[:, :n_match]
+
+        L_to_plot = np.array(L_learned, copy=True)
+        title_suffix = " (learned, no permutation)"
+        alignment_ok = False
+        match_cos = None
+
+        # Cosine match needs spatial templates of the model's climate decoder, so we
+        # need the trainer. Without it (or without modes_gt) we just plot unpermuted.
+        modes_gt = getattr(getattr(trainer, "datamodule", None), "savar_gt_modes", None) if trainer else None
+        if trainer is not None and modes_gt is not None:
+            inner = getattr(trainer.model, "module", trainer.model)
+            ae = inner.autoencoder
+            lat = trainer.lat
+            lon = trainer.lon
+            climate_w = ae.w.detach().cpu().numpy()[0, :, :n_climate_inf]
+            modes_inf = climate_w.T.reshape(n_climate_inf, lat, lon)
+
+            gt_flat = modes_gt[:n_gt].reshape(n_gt, -1)
+            inf_flat = modes_inf.reshape(n_climate_inf, -1)
+            gt_norm = np.linalg.norm(gt_flat, axis=1, keepdims=True) + 1e-12
+            inf_norm = np.linalg.norm(inf_flat, axis=1, keepdims=True) + 1e-12
+            cos = (gt_flat / gt_norm) @ (inf_flat / inf_norm).T  # (n_gt, n_climate_inf)
+            row_ind, col_ind = linear_sum_assignment(-np.abs(cos))
+            match_cos = np.array([cos[r, c] for r, c in zip(row_ind, col_ind)])
+            min_cos = float(np.abs(match_cos).min())
+
+            if min_cos < MIN_COS_FOR_MATCH:
+                logger.warning(
+                    "[PrecipHead L plot] alignment rejected: min |cos|=%.3f < %.3f. "
+                    "Match cosines: %s. Plotting unpermuted; skipping SHD/precision/recall.",
+                    min_cos,
+                    MIN_COS_FOR_MATCH,
+                    [f"{c:+.2f}" for c in match_cos.tolist()],
+                )
+            else:
+                logger.info(
+                    "[PrecipHead L plot] alignment OK: match cosines %s (min=%.3f)",
+                    [f"{c:+.2f}" for c in match_cos.tolist()],
+                    min_cos,
+                )
+                perm = np.empty(n_match, dtype=int)
+                signs = np.ones(n_match)
+                for r, c in zip(row_ind, col_ind):
+                    perm[r] = c
+                    signs[r] = 1.0 if cos[r, c] >= 0 else -1.0
+                L_to_plot = L_learned[:, perm[:n_match]] * signs[None, :]
+                title_suffix = " (aligned to GT)"
+                alignment_ok = True
+
+        lmax = max(float(np.abs(L_gt_match).max()), float(np.abs(L_to_plot).max()))
+        fig, axes = plt.subplots(1, 3, figsize=(12, 4))
+        for ax, mat, title in zip(
+            axes,
+            [L_gt_match, L_to_plot, L_to_plot - L_gt_match] if alignment_ok else [L_gt_match, L_to_plot, None],
+            ["L_gt", "L_learned" + title_suffix, "L − L_gt" if alignment_ok else "(diff skipped — no alignment)"],
+        ):
+            if mat is None:
+                ax.axis("off")
+                ax.set_title("diff skipped — no alignment", fontsize=10)
+                continue
+            im = ax.imshow(mat, cmap="RdBu_r", vmin=-lmax, vmax=lmax)
+            ax.set_title(title)
+            ax.set_xlabel("z_W (climate latent)")
+            ax.set_ylabel("z_P (precip latent)")
+            for r in range(mat.shape[0]):
+                for c in range(mat.shape[1]):
+                    ax.text(
+                        c,
+                        r,
+                        f"{mat[r, c]:.2f}",
+                        ha="center",
+                        va="center",
+                        fontsize=8,
+                        color="white" if abs(mat[r, c]) > 0.5 * lmax else "black",
+                    )
+            plt.colorbar(im, ax=ax, fraction=0.046)
+        fig.tight_layout()
+        fig.savefig(path / "precip_L_matrices.png", dpi=120, bbox_inches="tight")
+        plt.close(fig)
+        logger.info("Saved precip_L_matrices.png")
+
+        # Metrics — only when alignment passed the quality gate.
+        if alignment_ok and L_to_plot.shape == L_gt_match.shape:
+            learned_edges_metric = (np.abs(L_to_plot) > thresh).astype(int)
+            gt_edges_metric = (np.abs(L_gt_match) > 0).astype(int)
+            tp = int(((learned_edges_metric == 1) & (gt_edges_metric == 1)).sum())
+            fp = int(((learned_edges_metric == 1) & (gt_edges_metric == 0)).sum())
+            fn = int(((learned_edges_metric == 0) & (gt_edges_metric == 1)).sum())
+            shd = int((learned_edges_metric != gt_edges_metric).sum())
+            precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+            recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+            row_corrs = []
+            for k in range(L_to_plot.shape[0]):
+                a = L_to_plot[k]
+                b = L_gt_match[k]
+                if a.std() > 0 and b.std() > 0:
+                    row_corrs.append(float(np.corrcoef(a, b)[0, 1]))
+                else:
+                    row_corrs.append(float("nan"))
+            logger.info(
+                "[PrecipHead] graph recovery: SHD=%d precision=%.3f recall=%.3f row_corrs=%s",
+                shd,
+                precision,
+                recall,
+                [f"{c:+.2f}" for c in row_corrs],
+            )
+
+        learned_edges = (np.abs(L_to_plot) > thresh).astype(int)
+        gt_edges = (np.abs(L_gt_match) > 0).astype(int)
+        diff = learned_edges - gt_edges  # +1 = FP, −1 = FN
+        fig, axes = plt.subplots(1, 3, figsize=(12, 4))
+        for ax, mat, title, cmap, vlim in zip(
+            axes,
+            [gt_edges, learned_edges, diff],
+            ["GT edges", f"Learned edges (|L|>{thresh})", "diff (+FP / −FN)"],
+            ["Greys", "Greys", "RdBu_r"],
+            [(0, 1), (0, 1), (-1, 1)],
+        ):
+            im = ax.imshow(mat, cmap=cmap, vmin=vlim[0], vmax=vlim[1])
+            ax.set_title(title)
+            ax.set_xlabel("z_W")
+            ax.set_ylabel("z_P")
+            plt.colorbar(im, ax=ax, fraction=0.046)
+        fig.tight_layout()
+        fig.savefig(path / "precip_L_thresholded.png", dpi=120, bbox_inches="tight")
+        plt.close(fig)
+        logger.info("Saved precip_L_thresholded.png")
+
+    def plot_precip_reconstruction(self, learner, datamodule, lat: int, lon: int, path, n_show: int = 4):
+        """
+        Run one validation batch through the model and plot GT pr vs predicted pr.
+
+        Requires ``learner.model`` to have a PrecipHead and the datamodule to expose
+        ``gt_precip`` in its batches. Plot is skipped (with a warning) if either is missing.
+        """
+        path = Path(path)
+        inner = getattr(learner.model, "module", learner.model)
+        if getattr(inner, "precip_head", None) is None:
+            logger.warning("plot_precip_reconstruction: model has no precip_head; skipping.")
+            return
+
+        was_training = learner.model.training
+        learner.model.eval()
+        try:
+            device = next(inner.parameters()).device
+            with torch.no_grad():
+                batch = next(iter(datamodule.val_dataloader()))
+                if isinstance(batch, dict):
+                    x_b = batch["x"].to(device)
+                    y_b = batch["y"].to(device)
+                    y_co2_b = batch.get("co2_forcing", None)
+                    y_aer_b = batch.get("aerosol_forcing", None)
+                    if y_co2_b is not None:
+                        y_co2_b = y_co2_b.to(device)
+                    if y_aer_b is not None:
+                        y_aer_b = y_aer_b.to(device)
+                    gt_pr_b = batch.get("gt_precip", None)
+                else:
+                    logger.warning("plot_precip_reconstruction: tuple batch has no gt_precip; skipping.")
+                    return
+
+                if gt_pr_b is None:
+                    logger.warning("plot_precip_reconstruction: batch missing gt_precip; skipping.")
+                    return
+
+                n_climate = getattr(inner, "n_climate_latents", inner.d_z)
+                y_target = y_b[:, 0]
+                _z, q_mu_y, _q_std = inner.encode(x_b, y_target, y_co2=y_co2_b, y_aerosol=y_aer_b)
+                z_w_target = q_mu_y[:, 0, :n_climate]
+                # PrecipHead returns 4-tuple since v2: (z_p, pr_pred_or_mu, k_or_none, loss_or_none).
+                # In legacy Gaussian mode k and loss are None and pr_pred_or_mu is the raw
+                # prediction; in v2 Gamma mode pr_pred_or_mu is mu = softplus(...) so we plot
+                # that directly (both are the SLP-driven "mean" the caller wants to eyeball).
+                _z_p, pr_pred, _k, _loss = inner.precip_head(z_w_target)
+                pr_pred_2d = pr_pred.cpu().numpy().reshape(-1, lat, lon)
+                gt_pr_2d = gt_pr_b.cpu().numpy().reshape(-1, lat, lon)
+
+            n_show = min(n_show, pr_pred_2d.shape[0])
+            vmax_snap = float(np.abs(gt_pr_2d[:n_show]).max())
+            n_batch = gt_pr_2d.shape[0]
+
+            # Per-pixel variance and correlation over the validation batch.
+            # Stationary z_W → temporal mean ≈ 0, so variance/corr are the right summaries.
+            gt_var = gt_pr_2d.var(axis=0)
+            pred_var = pr_pred_2d.var(axis=0)
+            vmax_var = float(max(gt_var.max(), pred_var.max(), 1e-12))
+
+            gt_centered = gt_pr_2d - gt_pr_2d.mean(axis=0, keepdims=True)
+            pred_centered = pr_pred_2d - pr_pred_2d.mean(axis=0, keepdims=True)
+            num = (gt_centered * pred_centered).mean(axis=0)
+            denom = gt_centered.std(axis=0) * pred_centered.std(axis=0) + 1e-12
+            corr_map = num / denom  # (lat, lon), in [-1, 1]
+
+            fig, axes = plt.subplots(n_show + 2, 3, figsize=(9, 3 * (n_show + 2)))
+
+            # Row 0 — variance maps (signal lives at high-variance pixels)
+            for j, (img, title) in enumerate(
+                [(gt_var, "GT var"), (pred_var, "pred var"), (pred_var - gt_var, "pred − GT var")]
+            ):
+                if j < 2:
+                    im = axes[0, j].imshow(img, cmap="viridis", vmin=0, vmax=vmax_var)
+                else:
+                    im = axes[0, j].imshow(img, cmap="RdBu_r", vmin=-vmax_var, vmax=vmax_var)
+                axes[0, j].set_title(f"batch var (n={n_batch}) | {title}")
+                axes[0, j].axis("off")
+                plt.colorbar(im, ax=axes[0, j], fraction=0.046)
+
+            # Row 1 — per-pixel correlation (model tracks dynamics where corr ≈ 1)
+            im = axes[1, 0].imshow(corr_map, cmap="RdBu_r", vmin=-1, vmax=1)
+            axes[1, 0].set_title(f"per-pixel corr(GT, pred)  mean={corr_map.mean():.2f}")
+            axes[1, 0].axis("off")
+            plt.colorbar(im, ax=axes[1, 0], fraction=0.046)
+            im = axes[1, 1].imshow(np.abs(corr_map), cmap="magma", vmin=0, vmax=1)
+            axes[1, 1].set_title("|corr|")
+            axes[1, 1].axis("off")
+            plt.colorbar(im, ax=axes[1, 1], fraction=0.046)
+            axes[1, 2].axis("off")
+
+            # Rows 2+: per-sample snapshots (noisy single-timestep view)
+            for i in range(n_show):
+                for j, (img, title) in enumerate(
+                    [(gt_pr_2d[i], "GT pr"), (pr_pred_2d[i], "pred pr"), (pr_pred_2d[i] - gt_pr_2d[i], "residual")]
+                ):
+                    im = axes[i + 2, j].imshow(img, cmap="RdBu_r", vmin=-vmax_snap, vmax=vmax_snap)
+                    axes[i + 2, j].set_title(f"sample {i} | {title}")
+                    axes[i + 2, j].axis("off")
+                    plt.colorbar(im, ax=axes[i + 2, j], fraction=0.046)
+
+            fig.tight_layout()
+            fig.savefig(path / "precip_reconstruction.png", dpi=100, bbox_inches="tight")
+            plt.close(fig)
+            logger.info(
+                "Saved precip_reconstruction.png (variance + corr + %d snapshots; mean |corr|=%.3f)",
+                n_show,
+                float(np.abs(corr_map).mean()),
+            )
+        finally:
+            if was_training:
+                learner.model.train()
+
     def plot_adjacency_matrix_savar(
         self,
         learner,
@@ -1208,7 +1577,10 @@ class SavarPlotter(Plotter):
         mat1_to_plot = np.array(mat1, copy=True)
 
         # Permute learned adjacency to align with ground-truth modes.
-        # Only permute climate-mode submatrix; forcing latent rows/columns stay in place.
+        # Hungarian on signed spatial-cosine over the model's full climate latents — if
+        # there are more model climate latents than GT modes (spare background latent),
+        # the best n_gt-of-n_inf assignment wins and the spare is moved to the end so
+        # the GT-aligned slots are first.
         if (
             not effective_no_gt
             and lat is not None
@@ -1216,19 +1588,59 @@ class SavarPlotter(Plotter):
             and modes_gt is not None
             and modes_inferred is not None
         ):
-            # modes_inferred may be (d, d_x, d_z) from get_w_decoder(); squeeze to (d_x, d_z)
-            mi = np.squeeze(modes_inferred)
+            from scipy.optimize import linear_sum_assignment
 
-            n_climate = modes_gt.shape[0]
+            mi = np.squeeze(modes_inferred)
+            n_gt = modes_gt.shape[0]
             d_total = mat1_to_plot.shape[1]
-            if n_climate < d_total:
-                # Slice latent axis (last) to climate-only columns, then permute climate submatrix
-                climate_sub = mat1_to_plot[:, :n_climate, :n_climate].copy()
-                mi_climate = mi[..., :n_climate]
-                climate_sub = permute_matrices(lat, lon, mi_climate, modes_gt, climate_sub, tau)
-                mat1_to_plot[:, :n_climate, :n_climate] = climate_sub
+            # Get the model's actual climate-latent count (rows that are climate).
+            model = getattr(learner, "model", None)
+            inner = getattr(model, "module", model) if model is not None else None
+            if inner is not None:
+                n_climate_model = getattr(inner, "n_climate_latents", inner.d_z)
             else:
-                mat1_to_plot = permute_matrices(lat, lon, mi, modes_gt, mat1_to_plot, tau)
+                n_climate_model = min(n_gt, d_total)
+            n_climate_model = min(n_climate_model, d_total)
+
+            # Reshape mi to (n_climate_inf, lat, lon) for cosine matching.
+            mi_climate = mi[..., :n_climate_model]
+            modes_inf_2d = mi_climate.reshape(lat, lon, n_climate_model).transpose(2, 0, 1)
+
+            gt_flat = modes_gt[:n_gt].reshape(n_gt, -1)
+            inf_flat = modes_inf_2d.reshape(n_climate_model, -1)
+            gt_norm = np.linalg.norm(gt_flat, axis=1, keepdims=True) + 1e-12
+            inf_norm = np.linalg.norm(inf_flat, axis=1, keepdims=True) + 1e-12
+            cos = (gt_flat / gt_norm) @ (inf_flat / inf_norm).T  # (n_gt, n_climate_model)
+            row_ind, col_ind = linear_sum_assignment(-np.abs(cos))
+            match_cos = np.array([cos[r, c] for r, c in zip(row_ind, col_ind)])
+
+            # Quality gate: if any match is below threshold, the alignment is unreliable
+            # (Hungarian forces a full bijection even when modes don't actually correspond).
+            # In that case fall back to identity ordering and log loudly so the comparison
+            # plot doesn't silently mislabel which learned mode "looks like" which GT mode.
+            MIN_COS_FOR_MATCH = 0.3
+            min_cos = float(np.abs(match_cos).min())
+            if min_cos < MIN_COS_FOR_MATCH:
+                logger.warning(
+                    "[adjacency permute] alignment rejected: min |cos|=%.3f < %.3f. "
+                    "Per-GT match cosines: %s. Plotting WITHOUT permutation (learned axes "
+                    "in model order). Verify learned modes look like GT before trusting diff.",
+                    min_cos,
+                    MIN_COS_FOR_MATCH,
+                    [f"{c:+.2f}" for c in match_cos.tolist()],
+                )
+            else:
+                logger.info(
+                    "[adjacency permute] match cosines: %s (min=%.3f, all > %.2f)",
+                    [f"{c:+.2f}" for c in match_cos.tolist()],
+                    min_cos,
+                    MIN_COS_FOR_MATCH,
+                )
+                matched_inf = col_ind.tolist()
+                unmatched_inf = [c for c in range(n_climate_model) if c not in matched_inf]
+                climate_perm = matched_inf + unmatched_inf  # length n_climate_model
+                full_perm = list(climate_perm) + list(range(n_climate_model, d_total))
+                mat1_to_plot = mat1_to_plot[:, full_perm, :][:, :, full_perm]
 
         # Prepare ground truth adjacency matrix
         forcing_indices = getattr(learner, "forcing_indices", None)
@@ -3207,6 +3619,849 @@ class SavarPlotter(Plotter):
                 co2_forcing, aerosol_forcing, savar_data, lat, lon, path, window_size=200
             )
 
+    # ==========================================================================
+    # Multivar SAVAR v2 plots — SLP → Temp → Precip with Gamma likelihood.
+    # Every method here guards on artefact presence (see prepare_savar_context)
+    # and returns early with a warning when the run wasn't v2.
+    # ==========================================================================
+
+    @staticmethod
+    def _normalise_like_training(learner, field):
+        """
+        Apply the same global normalisation the datamodule applies at training.
+
+        Every offline z_W recovery in the v2 plots does pinv(W_decoder) @ data — but W was trained on globally-
+        normalised data. Feeding raw savar.npy (std ≈ 0.06) makes every recovered latent ~17× too small, which made the
+        temp-mode-strength and gamma-shape plots wrongly suggest collapse.
+        """
+        if getattr(getattr(learner, "data_params", None), "global_normalization", True):
+            return (field - field.mean()) / (field.std() + 1e-12)
+        return field
+
+    def _ensure_v2_artefacts_loaded(self, learner):
+        """
+        Lazy-load v2 artefacts onto ``learner`` if they aren't there yet.
+
+        Needed because ``prepare_savar_context`` fires only at iteration 1 — but
+        the v2-artefact-loading block was added *after* v2 runs may have already
+        started. Also useful when the reconstructed dataset dir path in
+        ``prepare_savar_context`` was wrong for a while: after fixing the path,
+        this method picks up the artefacts on the next plot trigger without
+        needing a restart.
+
+        Idempotent: does nothing when ``gt_temp_field`` is already set.
+        """
+        if getattr(learner, "gt_temp_field", None) is not None:
+            return
+        savar_ds = getattr(getattr(learner, "datamodule", None), "savar", None)
+        if savar_ds is None or not hasattr(savar_ds, "savar_dataset_dir"):
+            return
+        savar_dataset_dir = Path(savar_ds.savar_dataset_dir)
+        v2_artefacts = {
+            "gt_temp_field": "temp.npy",
+            "gt_temp_modes": "temp_mode_weights.npy",
+            "gt_temp_latent": "temp_latent_trajectory.npy",
+            "gt_w_k": "gamma_shape_projector.npy",
+            "gt_slow_drift": "slow_drift_latent.npy",
+            "gt_slow_variance_env": "slow_variance_env.npy",
+        }
+        for attr, fname in v2_artefacts.items():
+            fpath = savar_dataset_dir / fname
+            if fpath.exists():
+                setattr(learner, attr, np.load(fpath))
+                logger.info(
+                    "[v2 plots lazy] loaded %s → learner.%s shape=%s", fname, attr, getattr(learner, attr).shape
+                )
+            else:
+                # Only set to None if not already present; don't overwrite lazy loads.
+                if not hasattr(learner, attr):
+                    setattr(learner, attr, None)
+        t_links_path = savar_dataset_dir / "temp_link_coeffs.npy"
+        if t_links_path.exists():
+            learner.gt_temp_link_coeffs = np.load(t_links_path, allow_pickle=True).item()
+        elif not hasattr(learner, "gt_temp_link_coeffs"):
+            learner.gt_temp_link_coeffs = None
+        # Also make sure savar_data_full is loaded (needed by plot_slow_drift /
+        # plot_psd_by_variable which project SLP data onto z_W).
+        if not hasattr(learner, "savar_data_full") or learner.savar_data_full is None:
+            savar_path = savar_dataset_dir / "savar.npy"
+            if savar_path.exists():
+                learner.savar_data_full = np.load(savar_path)
+
+    def plot_temp_L_matrices(self, learner, path):
+        """
+        Learned vs GT temperature link matrices.
+
+        Row 1: L_TW (SLP → Temp), the ONLY temp link matrix the head-only model
+        learns. Learned vs GT aligned via spatial-cosine Hungarian over W_T columns.
+        Row 2: L_TT / L_TF_co2 / L_TF_aer as GT-only reference — labelled clearly
+        so the mentor sees what the head-only model does not learn.
+        """
+        gt_links = getattr(learner, "gt_temp_link_coeffs", None)
+        gt_w_t = getattr(learner, "gt_temp_modes", None)
+        if gt_links is None or gt_w_t is None:
+            logger.info("[plot_temp_L_matrices] no GT temp links / W_T on learner; skipping.")
+            return
+        inner = getattr(learner.model, "module", learner.model)
+        temp_head = getattr(inner, "temp_head", None)
+        if temp_head is None:
+            logger.info("[plot_temp_L_matrices] model has no temp_head; skipping.")
+            return
+
+        path = Path(path)
+        L_TW_gt = gt_links["L_TW"]  # (n_temp, n_slp)
+        L_TT_gt = gt_links.get("L_TT")
+        L_TF_co2_gt = gt_links.get("L_TF_co2")
+        L_TF_aer_gt = gt_links.get("L_TF_aer")
+
+        L_TW_learned = temp_head.L_TW.detach().cpu().numpy()  # (n_temp, n_slp)
+
+        # Hungarian-align learned to GT via W_T column-space correspondence.
+        # W_T_learned lives on the model; W_T_gt on disk. Both are (n_temp, lat, lon).
+        n_temp = L_TW_gt.shape[0]
+        W_T_learned = temp_head.W_T.detach().cpu().numpy().reshape(n_temp, learner.lat, learner.lon)
+        gt_2d = gt_w_t[:n_temp]  # (n_temp, lat, lon)
+        perm, signs, match_cos, ok = hungarian_align_modes(gt_2d, W_T_learned, min_cos_threshold=0.3)
+
+        title_suffix = " (aligned to GT)" if ok else " (alignment failed — raw indices)"
+        if ok:
+            L_TW_plot = L_TW_learned[perm] * signs[:, None]
+        else:
+            L_TW_plot = L_TW_learned
+            logger.warning(
+                "[plot_temp_L_matrices] Hungarian on W_T rejected (min|cos|=%.3f); "
+                "plotting L_TW_learned in raw indices — sign/permutation are not GT-aligned.",
+                float(np.abs(match_cos).min()) if match_cos.size else float("nan"),
+            )
+
+        # Layout: row 1 = 3 panels for L_TW (GT | learned | diff),
+        #         row 2 = 3 panels for L_TT / L_TF_co2 / L_TF_aer (GT-only ref).
+        fig, axes = plt.subplots(2, 3, figsize=(13, 8))
+        lmax = max(float(np.abs(L_TW_gt).max()), float(np.abs(L_TW_plot).max()), 1e-6)
+        row1 = [
+            (L_TW_gt, "L_TW GT (SLP → Temp)"),
+            (L_TW_plot, "L_TW learned" + title_suffix),
+            (L_TW_plot - L_TW_gt, "learned − GT") if ok else (None, "diff skipped — no alignment"),
+        ]
+        for ax, (mat, title) in zip(axes[0], row1):
+            if mat is None:
+                ax.axis("off")
+                ax.set_title(title, fontsize=10)
+                continue
+            im = ax.imshow(mat, cmap="RdBu_r", vmin=-lmax, vmax=lmax)
+            ax.set_title(title)
+            ax.set_xlabel("z_W index")
+            ax.set_ylabel("z_T index")
+            plt.colorbar(im, ax=ax, fraction=0.046)
+
+        # Row 2 — GT-only references. Highlight visually that these aren't in the model.
+        # NOTE: when is_forced=False, L_TF_co2 and L_TF_aer come out of temperature.py
+        # with shape (n_temp, 0) — empty. Guard on both None and size==0.
+        gt_only_panels = [
+            (L_TT_gt, "L_TT GT (Temp AR self-links)"),
+            (L_TF_co2_gt, "L_TF_co2 GT (CO2 → Temp)"),
+            (L_TF_aer_gt, "L_TF_aer GT (aerosol → Temp)"),
+        ]
+        for ax, (mat, title) in zip(axes[1], gt_only_panels):
+            if mat is None or getattr(mat, "size", 0) == 0:
+                ax.axis("off")
+                ax.set_title(title + " — empty (forcings off)", fontsize=10)
+                continue
+            vlim = float(np.abs(mat).max()) or 1e-6
+            im = ax.imshow(mat, cmap="RdBu_r", vmin=-vlim, vmax=vlim)
+            ax.set_title(title + "\n[GT only — head-only model does not learn this]", fontsize=10, color="firebrick")
+            plt.colorbar(im, ax=ax, fraction=0.046)
+
+        fig.suptitle(
+            "Temperature link matrices — head-only Temp head learns L_TW; L_TT / L_TF are GT-only reference",
+            fontsize=12,
+        )
+        fig.tight_layout()
+        fig.savefig(path / "temp_L_matrices.png", dpi=120, bbox_inches="tight")
+        plt.close(fig)
+        logger.info("Saved temp_L_matrices.png (alignment_ok=%s)", ok)
+
+        # Metrics only when alignment passed.
+        if ok:
+            thresh = 0.05
+            learned_edges = (np.abs(L_TW_plot) > thresh).astype(int)
+            gt_edges = (np.abs(L_TW_gt) > 0).astype(int)
+            tp = int(((learned_edges == 1) & (gt_edges == 1)).sum())
+            fp = int(((learned_edges == 1) & (gt_edges == 0)).sum())
+            fn = int(((learned_edges == 0) & (gt_edges == 1)).sum())
+            shd = int((learned_edges != gt_edges).sum())
+            precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+            recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+            logger.info(
+                "[TempHead L_TW] SHD=%d precision=%.3f recall=%.3f  match_cos=%s",
+                shd,
+                precision,
+                recall,
+                [f"{c:+.2f}" for c in match_cos.tolist()],
+            )
+
+    def plot_temp_reconstruction(self, learner, datamodule, lat: int, lon: int, path, n_show: int = 4):
+        """
+        Run one val batch through model.temp_head; plot GT Temp vs decoded Temp + residual.
+
+        Mirrors plot_precip_reconstruction but for the TempHead output. GT target comes from batch["gt_temp_target"]
+        (populated by SavarDataset when enable_temp=True). No-op when either the head or the batch key is absent.
+        """
+        path = Path(path)
+        inner = getattr(learner.model, "module", learner.model)
+        if getattr(inner, "temp_head", None) is None:
+            logger.info("[plot_temp_reconstruction] no temp_head; skipping.")
+            return
+        was_training = learner.model.training
+        learner.model.eval()
+        try:
+            device = next(inner.parameters()).device
+            with torch.no_grad():
+                batch = next(iter(datamodule.val_dataloader()))
+                if not isinstance(batch, dict):
+                    logger.info("[plot_temp_reconstruction] tuple batch has no gt_temp; skipping.")
+                    return
+                gt_temp_b = batch.get("gt_temp_target", None)
+                if gt_temp_b is None:
+                    logger.info("[plot_temp_reconstruction] batch missing gt_temp_target; skipping.")
+                    return
+                x_b = batch["x"].to(device)
+                y_b = batch["y"].to(device)
+                y_co2_b = batch.get("co2_forcing", None)
+                y_aer_b = batch.get("aerosol_forcing", None)
+                if y_co2_b is not None:
+                    y_co2_b = y_co2_b.to(device)
+                if y_aer_b is not None:
+                    y_aer_b = y_aer_b.to(device)
+                n_climate = getattr(inner, "n_climate_latents", inner.d_z)
+                y_target = y_b[:, 0]
+                _z, q_mu_y, _q_std = inner.encode(x_b, y_target, y_co2=y_co2_b, y_aerosol=y_aer_b)
+                z_w_target = q_mu_y[:, 0, :n_climate]
+                _z_t, temp_pred, _ = inner.temp_head(z_w_target)
+                temp_pred_2d = temp_pred.cpu().numpy().reshape(-1, lat, lon)
+                gt_temp_2d = gt_temp_b.cpu().numpy().reshape(-1, lat, lon)
+
+            n_show = min(n_show, temp_pred_2d.shape[0])
+            vmax_snap = float(np.abs(gt_temp_2d[:n_show]).max()) or 1e-6
+
+            gt_var = gt_temp_2d.var(axis=0)
+            pred_var = temp_pred_2d.var(axis=0)
+            vmax_var = float(max(gt_var.max(), pred_var.max(), 1e-12))
+
+            gt_centered = gt_temp_2d - gt_temp_2d.mean(axis=0, keepdims=True)
+            pred_centered = temp_pred_2d - temp_pred_2d.mean(axis=0, keepdims=True)
+            num = (gt_centered * pred_centered).mean(axis=0)
+            denom = gt_centered.std(axis=0) * pred_centered.std(axis=0) + 1e-12
+            corr_map = num / denom
+            rmse_pp = np.sqrt(((temp_pred_2d - gt_temp_2d) ** 2).mean(axis=0))
+
+            fig, axes = plt.subplots(n_show + 2, 3, figsize=(9, 3 * (n_show + 2)))
+            # Row 0 — variance maps
+            for j, (img, title, cmap, vlim) in enumerate(
+                [
+                    (gt_var, "GT temp var", "viridis", (0, vmax_var)),
+                    (pred_var, "pred temp var", "viridis", (0, vmax_var)),
+                    (pred_var - gt_var, "pred − GT var", "RdBu_r", (-vmax_var, vmax_var)),
+                ]
+            ):
+                im = axes[0, j].imshow(img, cmap=cmap, vmin=vlim[0], vmax=vlim[1])
+                axes[0, j].set_title(title)
+                axes[0, j].axis("off")
+                plt.colorbar(im, ax=axes[0, j], fraction=0.046)
+
+            # Row 1 — per-pixel correlation + RMSE
+            im = axes[1, 0].imshow(corr_map, cmap="RdBu_r", vmin=-1, vmax=1)
+            axes[1, 0].set_title(f"per-pixel corr(GT, pred)  mean={corr_map.mean():.2f}")
+            axes[1, 0].axis("off")
+            plt.colorbar(im, ax=axes[1, 0], fraction=0.046)
+            im = axes[1, 1].imshow(rmse_pp, cmap="magma")
+            axes[1, 1].set_title(f"per-pixel RMSE  mean={rmse_pp.mean():.3f}")
+            axes[1, 1].axis("off")
+            plt.colorbar(im, ax=axes[1, 1], fraction=0.046)
+            axes[1, 2].axis("off")
+
+            # Rows 2+ — per-sample snapshots
+            for i in range(n_show):
+                for j, (img, title) in enumerate(
+                    [
+                        (gt_temp_2d[i], "GT temp"),
+                        (temp_pred_2d[i], "pred temp"),
+                        (temp_pred_2d[i] - gt_temp_2d[i], "residual"),
+                    ]
+                ):
+                    im = axes[i + 2, j].imshow(img, cmap="RdBu_r", vmin=-vmax_snap, vmax=vmax_snap)
+                    axes[i + 2, j].set_title(f"sample {i} | {title}")
+                    axes[i + 2, j].axis("off")
+                    plt.colorbar(im, ax=axes[i + 2, j], fraction=0.046)
+
+            fig.tight_layout()
+            fig.savefig(path / "temp_reconstruction.png", dpi=100, bbox_inches="tight")
+            plt.close(fig)
+            logger.info(
+                "Saved temp_reconstruction.png (mean |corr|=%.3f, mean RMSE=%.3f)",
+                float(np.abs(corr_map).mean()),
+                float(rmse_pp.mean()),
+            )
+        finally:
+            if was_training:
+                learner.model.train()
+
+    def plot_gamma_shape(self, learner, datamodule, path, sample_timesteps=(500, 2500, 5000)):
+        """The v2 sanity check: GT Gamma shape vs recovered shape vs empirical 1/CV².
+
+        Three columns per sampled timestep window:
+          * GT k(x, t) = softplus(W_k_gt · z_T_gt) + k_min
+          * learned k(x, t) = softplus(W_k · z_T_recovered) + k_min, Hungarian-aligned
+          * empirical rolling-window 1/CV² of the precip field (Gamma CV = 1/√k, so 1/CV² ≈ k)
+
+        Title prints spatial correlation between GT k and empirical 1/CV², which is
+        the number you care about: if it's high, the Gamma likelihood assumption
+        is holding and Temp is really modulating precip variance.
+        """
+        gt_z_t = getattr(learner, "gt_temp_latent", None)
+        gt_w_k = getattr(learner, "gt_w_k", None)
+        gt_temp_modes = getattr(learner, "gt_temp_modes", None)
+        gt_precip_field = None
+        # precip field lives on the datamodule / savar dataset attr.
+        savar = getattr(datamodule, "savar", None)
+        if savar is not None:
+            gt_precip_field = getattr(savar, "precip_field", None)
+        if gt_z_t is None or gt_w_k is None or gt_precip_field is None:
+            logger.info("[plot_gamma_shape] missing GT z_T / W_k_gt / precip_field; skipping.")
+            return
+        inner = getattr(learner.model, "module", learner.model)
+        precip_head = getattr(inner, "precip_head", None)
+        if precip_head is None or getattr(precip_head, "W_k", None) is None:
+            logger.info("[plot_gamma_shape] model has no PrecipHead.W_k (v2 Gamma channel); skipping.")
+            return
+
+        path = Path(path)
+        n_temp = gt_z_t.shape[0]
+        T = gt_z_t.shape[1]
+        k_min = float(getattr(precip_head, "k_min", 0.5))
+        lat, lon = learner.lat, learner.lon
+
+        # Recover z_T over the full training period by projecting the SLP field
+        # onto the model's z_W space, then applying the learned L_TW. Approximate
+        # but self-contained (no batching required).
+        temp_head = getattr(inner, "temp_head", None)
+        if temp_head is None:
+            logger.info("[plot_gamma_shape] no temp_head to produce z_T; skipping.")
+            return
+        was_training = learner.model.training
+        learner.model.eval()
+        try:
+            with torch.no_grad():
+                slp = torch.from_numpy(learner.savar_data_full).float().to(next(inner.parameters()).device)
+                slp = slp.T  # (T, spatial)
+                # Approx z_W via w_encoder pseudo-inverse: cheap projection via decoder W.T
+                ae = inner.autoencoder
+                w_dec = ae.get_w_decoder().detach().cpu().numpy()  # (1, d_x, d_z)
+                w = w_dec[0]  # (d_x, d_z)
+                n_climate = getattr(inner, "n_climate_latents", inner.d_z)
+                w_climate = w[:, :n_climate]  # (d_x, n_climate)
+                # z_W ≈ pinv(W_climate) @ slp.T
+                slp_np = slp.cpu().numpy()  # (T, d_x)
+                slp_np = self._normalise_like_training(learner, slp_np)
+                z_w_recovered = np.linalg.pinv(w_climate) @ slp_np.T  # (n_climate, T)
+                # z_T = L_TW @ z_W
+                L_TW_learned = temp_head.L_TW.detach().cpu().numpy()  # (n_temp_learned, n_climate)
+                z_t_recovered = L_TW_learned @ z_w_recovered  # (n_temp_learned, T)
+                W_k_learned = precip_head.W_k.detach().cpu().numpy()  # (spatial, n_temp_learned)
+                log_k_bias = float(precip_head.log_k_bias.detach().cpu().numpy().item())
+
+            # Align learned temp latents to GT via W_T column-space Hungarian.
+            W_T_learned = temp_head.W_T.detach().cpu().numpy().reshape(L_TW_learned.shape[0], lat, lon)
+            gt_2d = gt_temp_modes[:n_temp]
+            perm, signs, match_cos, ok = hungarian_align_modes(gt_2d, W_T_learned, min_cos_threshold=0.3)
+            if ok:
+                z_t_recovered_aligned = z_t_recovered[perm] * signs[:, None]
+                W_k_aligned = W_k_learned[:, perm] * signs[None, :]
+            else:
+                z_t_recovered_aligned = z_t_recovered
+                W_k_aligned = W_k_learned
+                logger.warning("[plot_gamma_shape] Hungarian on W_T rejected — using raw indices.")
+
+            # Compute GT and learned k(x, t) at sample_timesteps
+            def _softplus_np(x):
+                return np.where(x > 20.0, x, np.log1p(np.exp(np.clip(x, -30, 20))))
+
+            valid_ts = [t for t in sample_timesteps if 0 <= t < T]
+            if not valid_ts:
+                logger.info("[plot_gamma_shape] no valid sample_timesteps; skipping.")
+                return
+
+            fig, axes = plt.subplots(len(valid_ts), 3, figsize=(12, 3.5 * len(valid_ts)))
+            if len(valid_ts) == 1:
+                axes = axes[None, :]
+            gt_precip_field_2d = gt_precip_field.T.reshape(T, lat, lon)  # (T, lat, lon)
+            corrs = []
+            for row_idx, t in enumerate(valid_ts):
+                # GT k
+                k_gt = _softplus_np(gt_w_k @ gt_z_t[:, t]) + k_min
+                # Learned k (using aligned latents/projector)
+                k_learned = _softplus_np(W_k_aligned @ z_t_recovered_aligned[:, t] + log_k_bias) + k_min
+                # Empirical CV over rolling window
+                win = 200
+                lo = max(0, t - win // 2)
+                hi = min(T, t + win // 2)
+                window = gt_precip_field_2d[lo:hi]  # (win, lat, lon)
+                mean = window.mean(axis=0)
+                std = window.std(axis=0)
+                cv = std / np.clip(mean, 1e-6, None)
+                emp_inv_cv2 = 1.0 / np.clip(cv**2, 1e-6, None)
+
+                k_gt_2d = k_gt.reshape(lat, lon)
+                k_learned_2d = k_learned.reshape(lat, lon)
+                # Spatial correlation between k_gt and emp 1/CV²
+                a = k_gt_2d.ravel() - k_gt_2d.mean()
+                b = emp_inv_cv2.ravel() - emp_inv_cv2.mean()
+                corr = float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-12))
+                corrs.append(corr)
+
+                vmax = float(max(k_gt.max(), k_learned.max(), 1e-6))
+                im = axes[row_idx, 0].imshow(k_gt_2d, cmap="viridis", vmin=k_min, vmax=vmax)
+                axes[row_idx, 0].set_title(f"GT k(x)  t={t}")
+                axes[row_idx, 0].axis("off")
+                plt.colorbar(im, ax=axes[row_idx, 0], fraction=0.046)
+                im = axes[row_idx, 1].imshow(k_learned_2d, cmap="viridis", vmin=k_min, vmax=vmax)
+                axes[row_idx, 1].set_title(f"learned k(x)  t={t}" + ("" if ok else "  [unaligned]"))
+                axes[row_idx, 1].axis("off")
+                plt.colorbar(im, ax=axes[row_idx, 1], fraction=0.046)
+                im = axes[row_idx, 2].imshow(emp_inv_cv2, cmap="magma")
+                axes[row_idx, 2].set_title(f"empirical 1/CV²  t={t} (win={win})")
+                axes[row_idx, 2].axis("off")
+                plt.colorbar(im, ax=axes[row_idx, 2], fraction=0.046)
+
+            fig.suptitle(
+                "Gamma shape channel: GT vs learned k(x) vs empirical 1/CV²  |  "
+                "corr(GT k, 1/CV²)=" + ", ".join(f"{c:+.2f}" for c in corrs),
+                fontsize=11,
+            )
+            fig.tight_layout()
+            fig.savefig(path / "gamma_shape.png", dpi=120, bbox_inches="tight")
+            plt.close(fig)
+            logger.info("Saved gamma_shape.png (spatial corrs = %s)", [f"{c:+.2f}" for c in corrs])
+        finally:
+            if was_training:
+                learner.model.train()
+
+    def plot_temp_mode_strength_recovered(self, learner, path, last_n_steps=None):
+        """
+        GT Temp mode amplitude vs recovered — mirror of climate mode strength.
+
+        Projects the GT Temp field onto GT Temp modes to get GT amplitudes, then projects the reconstructed Temp field
+        (via TempHead) onto the same GT modes to get recovered amplitudes. Panels per mode: GT | learned side-by-side.
+        """
+        gt_temp_field = getattr(learner, "gt_temp_field", None)
+        gt_temp_modes = getattr(learner, "gt_temp_modes", None)
+        if gt_temp_field is None or gt_temp_modes is None:
+            logger.info("[plot_temp_mode_strength_recovered] no GT Temp artefacts; skipping.")
+            return
+        inner = getattr(learner.model, "module", learner.model)
+        temp_head = getattr(inner, "temp_head", None)
+        if temp_head is None:
+            logger.info("[plot_temp_mode_strength_recovered] no temp_head; skipping.")
+            return
+
+        path = Path(path)
+        n_temp = gt_temp_modes.shape[0]
+        T = gt_temp_field.shape[1]
+
+        # GT z_T via projection of GT Temp field onto GT modes.
+        gt_modes_flat = gt_temp_modes.reshape(n_temp, -1)
+        gt_norms = (gt_modes_flat**2).sum(axis=1, keepdims=True) + 1e-12
+        gt_z_t = (gt_modes_flat @ gt_temp_field) / gt_norms  # (n_temp, T)
+
+        # Recovered Temp field via TempHead using recovered z_W (same trick as gamma_shape).
+        was_training = learner.model.training
+        learner.model.eval()
+        try:
+            with torch.no_grad():
+                ae = inner.autoencoder
+                w_dec = ae.get_w_decoder().detach().cpu().numpy()[0]  # (d_x, d_z)
+                n_climate = getattr(inner, "n_climate_latents", inner.d_z)
+                w_climate = w_dec[:, :n_climate]  # (d_x, n_climate)
+                z_w_recovered = np.linalg.pinv(w_climate) @ self._normalise_like_training(
+                    learner, learner.savar_data_full
+                )  # (n_climate, T)
+                L_TW_learned = temp_head.L_TW.detach().cpu().numpy()
+                z_t_recovered = L_TW_learned @ z_w_recovered  # (n_temp_learned, T)
+                # Decode Temp via W_T learned
+                W_T_learned = temp_head.W_T.detach().cpu().numpy()  # (n_temp_learned, spatial)
+                temp_recons = W_T_learned.T @ z_t_recovered  # (spatial, T)
+                # Project recovered Temp field onto GT modes (same basis as GT amplitudes).
+                inf_z_t = (gt_modes_flat @ temp_recons) / gt_norms  # (n_temp, T)
+        finally:
+            if was_training:
+                learner.model.train()
+
+        # Optional slice
+        if last_n_steps is not None:
+            T_show = min(last_n_steps, T)
+            gt_z_t = gt_z_t[:, -T_show:]
+            inf_z_t = inf_z_t[:, -T_show:]
+        else:
+            T_show = T
+        years = np.linspace(1850.0, 2100.0, T)[-T_show:]
+
+        # Per-mode ratio of std (informative summary)
+        fig, axes = plt.subplots(n_temp, 2, figsize=(11, 2.2 * n_temp), sharex=True, sharey="row")
+        axes = np.atleast_2d(axes)
+        for k in range(n_temp):
+            gt_std = float(gt_z_t[k].std())
+            lr_std = float(inf_z_t[k].std())
+            ratio = lr_std / gt_std if gt_std > 0 else float("nan")
+            axes[k, 0].plot(years, gt_z_t[k], color="black", linewidth=0.9)
+            axes[k, 0].axhline(0, color="grey", linewidth=0.4)
+            axes[k, 0].set_title(f"GT z_T[{k}]  std={gt_std:.3f}")
+            axes[k, 1].plot(years, inf_z_t[k], color="tab:orange", linewidth=0.9)
+            axes[k, 1].axhline(0, color="grey", linewidth=0.4)
+            axes[k, 1].set_title(f"learned z_T[{k}]  std={lr_std:.3f}  ratio={ratio:.2f}")
+        axes[-1, 0].set_xlabel("time")
+        axes[-1, 1].set_xlabel("time")
+        fig.suptitle("Temperature mode strength (GT projection basis)", fontsize=12)
+        fig.tight_layout()
+        fig.savefig(path / "temp_mode_strength_recovered.png", dpi=120, bbox_inches="tight")
+        plt.close(fig)
+        logger.info("Saved temp_mode_strength_recovered.png (n_temp=%d)", n_temp)
+
+    def plot_precip_predictive_distribution(self, learner, datamodule, path, n_pixels: int = 6):
+        """
+        Empirical precip histogram vs fitted Gamma(k, μ/k) PDF at a handful of pixels.
+
+        Tests whether the Gamma likelihood assumption actually holds. Picks
+        ``n_pixels`` pixels whose GT precip variance is highest (most informative),
+        computes the model's μ and k there over a val batch, and overlays the
+        Gamma PDF on the empirical histogram.
+        """
+        inner = getattr(learner.model, "module", learner.model)
+        precip_head = getattr(inner, "precip_head", None)
+        if precip_head is None or getattr(precip_head, "W_k", None) is None:
+            logger.info("[plot_precip_predictive_distribution] no v2 PrecipHead; skipping.")
+            return
+        temp_head = getattr(inner, "temp_head", None)
+        if temp_head is None:
+            logger.info("[plot_precip_predictive_distribution] no temp_head → no z_T for shape; skipping.")
+            return
+
+        path = Path(path)
+        from scipy.stats import gamma as gamma_dist
+
+        was_training = learner.model.training
+        learner.model.eval()
+        try:
+            device = next(inner.parameters()).device
+            with torch.no_grad():
+                batch = next(iter(datamodule.val_dataloader()))
+                if not isinstance(batch, dict):
+                    return
+                gt_pr_b = batch.get("gt_precip", None)
+                if gt_pr_b is None:
+                    return
+                x_b = batch["x"].to(device)
+                y_b = batch["y"].to(device)
+                y_co2_b = batch.get("co2_forcing", None)
+                y_aer_b = batch.get("aerosol_forcing", None)
+                if y_co2_b is not None:
+                    y_co2_b = y_co2_b.to(device)
+                if y_aer_b is not None:
+                    y_aer_b = y_aer_b.to(device)
+                n_climate = getattr(inner, "n_climate_latents", inner.d_z)
+                y_target = y_b[:, 0]
+                _z, q_mu_y, _q_std = inner.encode(x_b, y_target, y_co2=y_co2_b, y_aerosol=y_aer_b)
+                z_w_target = q_mu_y[:, 0, :n_climate]
+                z_t_target, _, _ = temp_head(z_w_target)
+                _z_p, mu, k, _ = precip_head(z_w_target, z_t=z_t_target, gt_precip=gt_pr_b)
+                mu_np = mu.cpu().numpy()  # (batch, spatial)
+                k_np = k.cpu().numpy()  # (batch, spatial)
+                gt_pr_np = gt_pr_b.cpu().numpy().reshape(gt_pr_b.shape[0], -1)  # (batch, spatial)
+
+            # Pick pixels with highest variance in GT precip (most informative for Gamma fit).
+            var_per_pixel = gt_pr_np.var(axis=0)
+            top_pixels = np.argsort(-var_per_pixel)[:n_pixels]
+
+            cols = 3
+            rows = int(np.ceil(n_pixels / cols))
+            fig, axes = plt.subplots(rows, cols, figsize=(4 * cols, 3 * rows))
+            axes = np.atleast_2d(axes)
+            for i, px in enumerate(top_pixels):
+                ax = axes[i // cols, i % cols]
+                obs = gt_pr_np[:, px]
+                obs = obs[obs > 0]  # Gamma support
+                if obs.size < 5:
+                    ax.axis("off")
+                    continue
+                # Model params at this pixel (average over batch for stability).
+                mu_mean = float(mu_np[:, px].mean())
+                k_mean = float(k_np[:, px].mean())
+                theta = mu_mean / max(k_mean, 1e-6)
+                # Empirical hist + Gamma PDF
+                bins = 30
+                ax.hist(obs, bins=bins, density=True, color="lightblue", edgecolor="steelblue", alpha=0.75)
+                xs = np.linspace(1e-6, obs.max() * 1.05, 200)
+                pdf = gamma_dist.pdf(xs, a=k_mean, scale=theta)
+                ax.plot(xs, pdf, color="crimson", linewidth=1.5, label=f"Γ(k={k_mean:.2f}, θ={theta:.3f})")
+                ax.set_title(f"pixel {int(px)}  μ={mu_mean:.3f}", fontsize=10)
+                ax.legend(fontsize=8)
+            for j in range(len(top_pixels), rows * cols):
+                axes[j // cols, j % cols].axis("off")
+            fig.suptitle("Precip: empirical histogram vs fitted Gamma PDF (top-variance pixels)")
+            fig.tight_layout()
+            fig.savefig(path / "precip_predictive_distribution.png", dpi=120, bbox_inches="tight")
+            plt.close(fig)
+            logger.info("Saved precip_predictive_distribution.png (%d pixels)", n_pixels)
+        finally:
+            if was_training:
+                learner.model.train()
+
+    def plot_temp_latent_forcing_response(self, learner, path):
+        """
+        Per recovered z_T latent, plot its time series against CO2 / aerosol trajectories.
+
+        Head-only means the response is *indirect* through z_W — we're just looking for visual confirmation that Temp
+        latents track the forcings.
+        """
+        gt_z_t = getattr(learner, "gt_temp_latent", None)
+        savar = getattr(getattr(learner, "datamodule", None), "savar", None)
+        co2_traj = getattr(savar, "co2_latent_trajectory", None) if savar is not None else None
+        aer_traj = getattr(savar, "aerosol_latent_trajectory", None) if savar is not None else None
+        if gt_z_t is None or (co2_traj is None and aer_traj is None):
+            logger.info("[plot_temp_latent_forcing_response] missing GT z_T or forcing trajectories; skipping.")
+            return
+
+        path = Path(path)
+        n_temp, T = gt_z_t.shape
+        # Recover learned z_T over full range (same trick as elsewhere).
+        inner = getattr(learner.model, "module", learner.model)
+        temp_head = getattr(inner, "temp_head", None)
+        learned_z_t = None
+        if temp_head is not None:
+            try:
+                ae = inner.autoencoder
+                w_dec = ae.get_w_decoder().detach().cpu().numpy()[0]
+                n_climate = getattr(inner, "n_climate_latents", inner.d_z)
+                w_climate = w_dec[:, :n_climate]
+                z_w_recovered = np.linalg.pinv(w_climate) @ self._normalise_like_training(
+                    learner, learner.savar_data_full
+                )
+                L_TW_learned = temp_head.L_TW.detach().cpu().numpy()
+                learned_z_t = L_TW_learned @ z_w_recovered  # (n_temp_learned, T)
+            except Exception as exc:
+                logger.warning("[plot_temp_latent_forcing_response] recovering learned z_T failed: %s", exc)
+
+        fig, axes = plt.subplots(n_temp, 1, figsize=(11, 2.5 * n_temp), sharex=True)
+        if n_temp == 1:
+            axes = [axes]
+        for k in range(n_temp):
+            ax = axes[k]
+            ax.plot(gt_z_t[k], color="black", linewidth=0.8, label=f"GT z_T[{k}]")
+            if learned_z_t is not None and k < learned_z_t.shape[0]:
+                lz = learned_z_t[k]
+                # Rescale learned z_T to GT std so the visual comparison is on-axis.
+                scale = gt_z_t[k].std() / max(lz.std(), 1e-6)
+                ax.plot(lz * scale, color="tab:orange", linewidth=0.8, alpha=0.85, label=f"learned z_T[{k}] (rescaled)")
+            ax2 = ax.twinx()
+            if co2_traj is not None:
+                ax2.plot(co2_traj[0], color="tab:red", linewidth=0.6, alpha=0.55, label="CO2 traj")
+            if aer_traj is not None:
+                ax2.plot(aer_traj.mean(axis=0), color="tab:blue", linewidth=0.6, alpha=0.55, label="mean aer traj")
+            ax2.tick_params(axis="y", labelsize=8)
+            ax.legend(loc="upper left", fontsize=8)
+            ax2.legend(loc="upper right", fontsize=8)
+            ax.set_ylabel(f"z_T[{k}]")
+            ax.axhline(0, color="grey", linewidth=0.4)
+        axes[-1].set_xlabel("timestep")
+        fig.suptitle("Temperature latents vs forcing trajectories")
+        fig.tight_layout()
+        fig.savefig(path / "temp_latent_forcing_response.png", dpi=120, bbox_inches="tight")
+        plt.close(fig)
+        logger.info("Saved temp_latent_forcing_response.png")
+
+    def plot_slow_drift(self, learner, path):
+        """
+        GT slow-drift OU signal per SLP latent, with low-pass of recovered z_W overlaid.
+
+        Confirms the slow channel is present in the data. Model doesn't try to recover it explicitly — we're just
+        showing that a Butterworth low-pass of the recovered z_W trajectory picks up the drift, so it's visible even
+        when the model can't model it.
+        """
+        gt_drift = getattr(learner, "gt_slow_drift", None)
+        if gt_drift is None:
+            return
+        path = Path(path)
+        n_slp, T_total = gt_drift.shape
+
+        # Recover z_W and low-pass.
+        inner = getattr(learner.model, "module", learner.model)
+        try:
+            ae = inner.autoencoder
+            w_dec = ae.get_w_decoder().detach().cpu().numpy()[0]
+            n_climate = getattr(inner, "n_climate_latents", inner.d_z)
+            w_climate = w_dec[:, :n_climate]
+            z_w_recovered = np.linalg.pinv(w_climate) @ self._normalise_like_training(
+                learner, learner.savar_data_full
+            )  # (n_climate, T)
+        except Exception as exc:
+            logger.warning("[plot_slow_drift] recovering z_W failed: %s", exc)
+            z_w_recovered = None
+
+        # Butterworth low-pass. Cutoff ~ 1/(τ_slow); pick something conservative.
+        cutoff_norm = 0.01  # fraction of Nyquist
+        try:
+            b, a = signal.butter(N=4, Wn=cutoff_norm, btype="low")
+        except ValueError:
+            b, a = None, None
+
+        # Match GT drift to the actual training slice: gt_drift is (T + transient);
+        # drop the transient for a fair overlay.
+        transient = max(0, T_total - (z_w_recovered.shape[1] if z_w_recovered is not None else T_total))
+        gt_drift_show = gt_drift[:, transient:]
+        T = gt_drift_show.shape[1]
+
+        n_plot = min(n_slp, gt_drift_show.shape[0])
+        fig, axes = plt.subplots(n_plot, 1, figsize=(10, 1.8 * n_plot), sharex=True)
+        if n_plot == 1:
+            axes = [axes]
+        for k in range(n_plot):
+            ax = axes[k]
+            ax.plot(gt_drift_show[k], color="black", linewidth=0.7, label="GT slow drift")
+            if z_w_recovered is not None and a is not None:
+                zw = z_w_recovered[k, :T]
+                zw_lp = signal.filtfilt(b, a, zw)
+                # Normalise low-passed z_W to GT drift std for visual comparison.
+                s = gt_drift_show[k].std() / max(zw_lp.std(), 1e-6)
+                ax.plot(
+                    zw_lp * s, color="tab:orange", linewidth=0.8, alpha=0.85, label="low-pass(recovered z_W) rescaled"
+                )
+            ax.axhline(0, color="grey", linewidth=0.4)
+            ax.set_ylabel(f"z_W[{k}]")
+            ax.legend(loc="upper right", fontsize=8)
+        axes[-1].set_xlabel("timestep")
+        fig.suptitle("Slow mean-drift signal (GT vs low-pass of recovered z_W)")
+        fig.tight_layout()
+        fig.savefig(path / "slow_drift.png", dpi=120, bbox_inches="tight")
+        plt.close(fig)
+        logger.info("Saved slow_drift.png")
+
+    def plot_slow_variance_env(self, learner, path):
+        """GT variance envelope vs rolling-window std of recovered z_W."""
+        env = getattr(learner, "gt_slow_variance_env", None)
+        if env is None:
+            return
+        path = Path(path)
+        inner = getattr(learner.model, "module", learner.model)
+        try:
+            ae = inner.autoencoder
+            w_dec = ae.get_w_decoder().detach().cpu().numpy()[0]
+            n_climate = getattr(inner, "n_climate_latents", inner.d_z)
+            w_climate = w_dec[:, :n_climate]
+            z_w_recovered = np.linalg.pinv(w_climate) @ self._normalise_like_training(learner, learner.savar_data_full)
+        except Exception as exc:
+            logger.warning("[plot_slow_variance_env] recovering z_W failed: %s", exc)
+            return
+
+        T = z_w_recovered.shape[1]
+        transient = max(0, env.shape[0] - T)
+        env_show = env[transient:]
+
+        win = 200
+        # Rolling std of each recovered z_W latent
+        rstd = np.zeros_like(z_w_recovered)
+        for t in range(T):
+            lo = max(0, t - win // 2)
+            hi = min(T, t + win // 2)
+            window = z_w_recovered[:, lo:hi]
+            rstd[:, t] = window.std(axis=1)
+        # Average across latents & normalise to env mean for the overlay
+        rstd_mean = rstd.mean(axis=0)
+        rstd_mean_normed = rstd_mean / (rstd_mean.mean() + 1e-12) * env_show.mean()
+
+        fig, ax = plt.subplots(figsize=(10, 3.5))
+        ax.plot(env_show, color="black", linewidth=0.9, label="GT slow variance envelope")
+        ax.plot(
+            rstd_mean_normed,
+            color="tab:orange",
+            linewidth=0.9,
+            alpha=0.85,
+            label=f"rolling-std of recovered z_W (win={win}), normalised",
+        )
+        ax.set_xlabel("timestep")
+        ax.set_ylabel("relative std")
+        ax.set_title("Slow variance envelope — GT vs rolling std of recovered z_W")
+        ax.legend()
+        fig.tight_layout()
+        fig.savefig(path / "slow_variance_env.png", dpi=120, bbox_inches="tight")
+        plt.close(fig)
+        logger.info("Saved slow_variance_env.png")
+
+    def plot_psd_by_variable(self, learner, path, nperseg: int = 512):
+        """
+        PSDs of z_W, z_T (from head), forcing trajectories on one axis.
+
+        Low-frequency shoulder marks slow-dynamics band. Same-axis view lets the mentor quickly see which band each
+        variable dominates.
+        """
+        path = Path(path)
+        inner = getattr(learner.model, "module", learner.model)
+        try:
+            ae = inner.autoencoder
+            w_dec = ae.get_w_decoder().detach().cpu().numpy()[0]
+            n_climate = getattr(inner, "n_climate_latents", inner.d_z)
+            w_climate = w_dec[:, :n_climate]
+            z_w_recovered = np.linalg.pinv(w_climate) @ self._normalise_like_training(
+                learner, learner.savar_data_full
+            )  # (n_climate, T)
+        except Exception as exc:
+            logger.warning("[plot_psd_by_variable] recovering z_W failed: %s", exc)
+            return
+
+        # z_T from head, applied to recovered z_W.
+        temp_head = getattr(inner, "temp_head", None)
+        z_t = None
+        if temp_head is not None:
+            try:
+                L_TW = temp_head.L_TW.detach().cpu().numpy()
+                z_t = L_TW @ z_w_recovered
+            except Exception as exc:
+                logger.warning("[plot_psd_by_variable] z_T computation failed: %s", exc)
+
+        # Forcings from datamodule / savar.
+        savar = getattr(getattr(learner, "datamodule", None), "savar", None)
+        co2_traj = getattr(savar, "co2_latent_trajectory", None) if savar is not None else None
+        aer_traj = getattr(savar, "aerosol_latent_trajectory", None) if savar is not None else None
+
+        def _psd(sig1d):
+            f, p = signal.welch(sig1d, fs=1.0, nperseg=min(nperseg, len(sig1d)))
+            return f, p
+
+        fig, ax = plt.subplots(figsize=(9, 5))
+        # Plot per-latent, colour-coded by group.
+        for k in range(z_w_recovered.shape[0]):
+            f, p = _psd(z_w_recovered[k])
+            ax.loglog(f, p, color="tab:blue", alpha=0.5, linewidth=0.8, label="z_W" if k == 0 else None)
+        if z_t is not None:
+            for k in range(z_t.shape[0]):
+                f, p = _psd(z_t[k])
+                ax.loglog(f, p, color="tab:orange", alpha=0.7, linewidth=0.9, label="z_T" if k == 0 else None)
+        if co2_traj is not None:
+            for k in range(co2_traj.shape[0]):
+                f, p = _psd(co2_traj[k])
+                ax.loglog(f, p, color="tab:red", alpha=0.7, linewidth=0.9, label="CO2" if k == 0 else None)
+        if aer_traj is not None:
+            for k in range(aer_traj.shape[0]):
+                f, p = _psd(aer_traj[k])
+                ax.loglog(f, p, color="tab:green", alpha=0.7, linewidth=0.9, label="aerosol" if k == 0 else None)
+        ax.set_xlabel("frequency (cycles/timestep)")
+        ax.set_ylabel("PSD")
+        ax.set_title("Power spectral density by variable (log-log)")
+        ax.legend(loc="upper right", fontsize=9)
+        ax.grid(True, which="both", alpha=0.3)
+        fig.tight_layout()
+        fig.savefig(path / "psd_by_variable.png", dpi=120, bbox_inches="tight")
+        plt.close(fig)
+        logger.info("Saved psd_by_variable.png")
+
     def plot_sparsity(self, learner, save=False):
         """
         Override parent method to handle SAVAR-specific plotting completely.
@@ -3356,6 +4611,41 @@ class SavarPlotter(Plotter):
                 plot_through_time=learner.plot_params.plot_through_time,
                 path=learner.plots_path,
             )
+
+            # --- Multivar SAVAR v2: end-of-training diagnostic suite. -----------
+            # All calls guard on artefact presence internally, so this is a no-op
+            # on legacy runs. Wrapped in try/except individually so one plot
+            # failing doesn't skip the rest.
+            if getattr(learner, "gt_temp_field", None) is not None:
+                logger.info("Running v2 end-of-training plots (Temp + Gamma)")
+                v2_plots = [
+                    ("plot_temp_L_matrices", (learner, learner.plots_path)),
+                    (
+                        "plot_temp_reconstruction",
+                        (learner, learner.datamodule, learner.lat, learner.lon, learner.plots_path),
+                    ),
+                    ("plot_temp_mode_strength_recovered", (learner, learner.plots_path)),
+                    ("plot_gamma_shape", (learner, learner.datamodule, learner.plots_path)),
+                    ("plot_precip_predictive_distribution", (learner, learner.datamodule, learner.plots_path)),
+                    ("plot_temp_latent_forcing_response", (learner, learner.plots_path)),
+                ]
+                for name, args in v2_plots:
+                    try:
+                        getattr(self, name)(*args)
+                    except Exception as exc:
+                        logger.warning("[v2 plots @ end] %s failed: %s", name, exc, exc_info=True)
+
+            if getattr(learner, "gt_slow_drift", None) is not None:
+                logger.info("Running slow-dynamics diagnostics")
+                for name, args in [
+                    ("plot_slow_drift", (learner, learner.plots_path)),
+                    ("plot_slow_variance_env", (learner, learner.plots_path)),
+                    ("plot_psd_by_variable", (learner, learner.plots_path)),
+                ]:
+                    try:
+                        getattr(self, name)(*args)
+                    except Exception as exc:
+                        logger.warning("[slow-dyn plots @ end] %s failed: %s", name, exc, exc_info=True)
 
         logger.info("Completed SAVAR-specific plotting")
 
