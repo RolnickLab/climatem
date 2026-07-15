@@ -1,0 +1,462 @@
+"""
+Temperature generation for multi-variable SAVAR v2.
+
+Adds a Temp intermediate latent block between SLP and Precip:
+
+    z_W (SLP)   —— existing SAVAR AR + forcings (unchanged)
+    z_F         —— existing SAVAR forcing latents (unchanged)
+    z_T (Temp)  —— NEW: AR + z_W(t) parents + direct forcing parents
+                    z_T(t) = L_TT @ z_T(t-1) + L_TW @ z_W(t)
+                             + L_TF_co2 · co2(t) + L_TF_aer · aer(t) + eps
+    z_P (Precip) — unchanged upstream (still z_W-only for its mean channel);
+                   its GAMMA SHAPE is projected from z_T via W_k_gt (built here).
+
+Decoded observations:
+    Temp(x, t)  = W_T @ z_T(t) + eps            (Gaussian obs noise)
+    Precip mean μ(x, t)     = softplus(W_P @ z_P(t))
+    Precip shape k(x, t)    = softplus(W_k_gt @ z_T(t))  clamped >= k_min
+    Precip(x, t)            ~ Gamma(shape=k, scale=μ/k)
+
+This module is GATED by ``savarParams.enable_temp``. When False, nothing here is
+called and the pipeline behaves as before.
+
+All log messages from this module are prefixed with ``[TEMP]`` for grep-ability.
+"""
+
+from pathlib import Path
+from typing import Optional, Tuple
+
+import numpy as np
+
+from climatem.synthetic_data.utils import create_random_mode
+from climatem.utils import get_logger
+
+logger = get_logger(__name__)
+
+
+# --- Defaults ---------------------------------------------------------------
+# Kept module-level (not exposed via config) for defaults that we haven't yet
+# needed to ablate. Promote to savarParams if that changes.
+DEFAULT_KERNEL_SIGMA_SLP_TO_TEMP = 0.35  # normalized [0, 1] grid units
+DEFAULT_LINK_THRESHOLD = 0.05  # prune |L_TW| below this
+DEFAULT_LATENT_NOISE_STD = 0.05
+DEFAULT_OBS_NOISE_SCALE = 0.10
+# Target signal-to-noise ratio (std ratio) of the decoded deterministic Temp
+# field vs the obs noise. W_T is rescaled at generation to hit this. Without
+# it, create_random_mode blobs give per-pixel signal std ~0.007 against noise
+# std 0.10 — a 99.5%-noise field where the optimal model head is zero and
+# TempHead training provably collapses (oracle linear head explains 0.2%).
+DEFAULT_TEMP_TARGET_SNR = 3.0
+
+
+# --- Geometry helpers -------------------------------------------------------
+
+
+def _grid_slot_centre(slot_idx: int, n_per_col: int) -> Tuple[float, float]:
+    """Return the centre of grid slot ``slot_idx`` in normalized [0, 1]^2 coords."""
+    k = slot_idx // n_per_col
+    j = slot_idx % n_per_col
+    return ((k + 0.5) / n_per_col, (j + 0.5) / n_per_col)
+
+
+def _template_centre(template_2d: np.ndarray, nx: int, ny: int) -> Tuple[float, float]:
+    """Return |argmax| of a 2-D spatial template in normalized [0, 1] coords."""
+    flat_idx = int(np.argmax(np.abs(template_2d)))
+    row, col = np.unravel_index(flat_idx, (nx, ny))
+    return ((row + 0.5) / nx, (col + 0.5) / ny)
+
+
+def _gaussian_kernel(distance: np.ndarray, sigma: float) -> np.ndarray:
+    return np.exp(-(distance**2) / (2.0 * sigma**2))
+
+
+def _pixel_coords(nx: int, ny: int) -> np.ndarray:
+    """
+    Return an (nx*ny, 2) array of normalized [0, 1] pixel centre coordinates.
+
+    Row-major, matching how ``savar.py`` and ``precipitation.py`` flatten fields.
+    """
+    xs = (np.arange(nx) + 0.5) / nx
+    ys = (np.arange(ny) + 0.5) / ny
+    xx, yy = np.meshgrid(xs, ys, indexing="ij")
+    return np.stack([xx.ravel(), yy.ravel()], axis=1)
+
+
+# --- Builders ---------------------------------------------------------------
+
+
+def build_temp_modes(
+    n_temp_modes: int,
+    nx: int,
+    ny: int,
+    comp_size: int,
+    n_per_col: int,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """
+    Build W_T spatial templates for temperature modes.
+
+    Reuses the n_per_col × n_per_col grid; picks ``n_temp_modes`` distinct grid
+    slots (without replacement) and places a random Gaussian blob in each.
+    Returns shape ``(n_temp_modes, nx, ny)``.
+    """
+    if n_temp_modes <= 0:
+        return np.zeros((0, nx, ny))
+    n_slots = n_per_col**2
+    if n_temp_modes > n_slots:
+        raise ValueError(
+            f"[TEMP] n_temp_modes ({n_temp_modes}) > n_per_col**2 ({n_slots}). "
+            "Reduce n_temp_modes or raise n_per_col."
+        )
+
+    slot_ids = rng.choice(n_slots, size=n_temp_modes, replace=False)
+    modes = np.zeros((n_temp_modes, nx, ny))
+    for t_idx, slot in enumerate(slot_ids):
+        k = slot // n_per_col
+        j = slot % n_per_col
+        x_start = k * comp_size
+        y_start = j * comp_size
+        modes[t_idx, x_start : x_start + comp_size, y_start : y_start + comp_size] = create_random_mode(
+            (comp_size, comp_size), random=True
+        )
+    return modes
+
+
+def build_temp_links(
+    temp_centres: np.ndarray,
+    slp_centres: np.ndarray,
+    n_co2: int,
+    n_aerosol: int,
+    ar_diag_range: Tuple[float, float],
+    slp_effect_strength: float,
+    co2_effect_strength: float,
+    aerosol_effect_strength: float,
+    rng: np.random.Generator,
+    kernel_sigma: float = DEFAULT_KERNEL_SIGMA_SLP_TO_TEMP,
+    link_threshold: float = DEFAULT_LINK_THRESHOLD,
+) -> dict:
+    """
+    Build the four link matrices for z_T dynamics.
+
+    Returns dict with keys:
+      * ``L_TT``  : (n_temp, n_temp)  — Temp AR self-links. Diagonal-heavy
+        (persistence in ``ar_diag_range``); sparse off-diagonal with small
+        random magnitudes so temp modes gently interact.
+      * ``L_TW``  : (n_temp, n_slp)   — SLP → Temp at lag 0, Gaussian-kernel-
+        decayed by mode-centre distance and pruned below ``link_threshold``.
+      * ``L_TF_co2`` : (n_temp, n_co2) — CO2 → Temp coefficients (POSITIVE, per
+        the aerosol sign convention: forcing trajectories are positive, coeffs
+        are positive; the physical sign lives in the CMIP preset).
+      * ``L_TF_aer`` : (n_temp, n_aerosol) — aerosol → Temp coefficients (also
+        POSITIVE, same convention).
+    """
+    n_temp = temp_centres.shape[0]
+    n_slp = slp_centres.shape[0]
+
+    # AR self-links: strong diagonal in ar_diag_range, weak off-diagonal
+    diag_low, diag_high = ar_diag_range
+    diag = rng.uniform(diag_low, diag_high, size=n_temp)
+    L_TT = np.diag(diag)
+    # Small off-diagonal interactions (~10% of diagonal magnitude)
+    off_scale = 0.1 * diag.mean()
+    off = rng.normal(scale=off_scale, size=(n_temp, n_temp))
+    np.fill_diagonal(off, 0.0)
+    L_TT = L_TT + off
+
+    # SLP → Temp: kernel-decayed by mode-centre distance
+    L_TW = np.zeros((n_temp, n_slp))
+    for t in range(n_temp):
+        dists = np.linalg.norm(slp_centres - temp_centres[t], axis=1)
+        weights = _gaussian_kernel(dists, kernel_sigma) * slp_effect_strength
+        weights[weights < link_threshold] = 0.0
+        L_TW[t, :] = weights
+
+    # Forcing → Temp: positive coefficients, small jitter across temp modes
+    def _forcing_coeffs(n_forc: int, base_strength: float) -> np.ndarray:
+        if n_forc == 0:
+            return np.zeros((n_temp, 0))
+        # Base positive strength with per-latent jitter (±20%)
+        jitter = rng.uniform(0.8, 1.2, size=(n_temp, n_forc))
+        return base_strength * jitter
+
+    L_TF_co2 = _forcing_coeffs(n_co2, co2_effect_strength)
+    L_TF_aer = _forcing_coeffs(n_aerosol, aerosol_effect_strength)
+
+    return {
+        "L_TT": L_TT,
+        "L_TW": L_TW,
+        "L_TF_co2": L_TF_co2,
+        "L_TF_aer": L_TF_aer,
+    }
+
+
+def build_temp_gamma_projector(
+    temp_centres: np.ndarray,
+    precip_pixel_coords: np.ndarray,
+    kernel_scale: float,
+    rng: np.random.Generator,
+    positive_only: bool = True,
+) -> np.ndarray:
+    """Build W_k_gt: the ground-truth per-pixel projector from z_T → Gamma shape.
+
+    Distance-decayed weights between each precip pixel and each temp mode centre.
+    Larger ``kernel_scale`` means sharper spatial decay (each mode influences
+    a smaller neighborhood of pixels).
+
+    Args
+    ----
+    temp_centres : (n_temp, 2)   normalized [0, 1] mode centres.
+    precip_pixel_coords : (n_precip_pixels, 2)   normalized pixel coords.
+    kernel_scale : float         inverse-length spatial scale.
+    positive_only : bool         if True, all weights are non-negative — matches
+        the convention that k(x) = softplus(W_k · z_T) with typically-positive z_T.
+
+    Returns
+    -------
+    W_k_gt : (n_precip_pixels, n_temp)
+    """
+    n_pixels = precip_pixel_coords.shape[0]
+    n_temp = temp_centres.shape[0]
+    W_k = np.zeros((n_pixels, n_temp))
+    sigma = 1.0 / max(kernel_scale, 1e-6)
+    for t in range(n_temp):
+        dists = np.linalg.norm(precip_pixel_coords - temp_centres[t], axis=1)
+        weights = _gaussian_kernel(dists, sigma)
+        if not positive_only:
+            weights = weights * rng.choice([-1.0, 1.0], size=n_pixels)
+        W_k[:, t] = weights
+    return W_k
+
+
+# --- Dynamics & decode ------------------------------------------------------
+
+
+def compute_temp_latents(
+    z_slp: np.ndarray,
+    co2_trajectory: Optional[np.ndarray],
+    aerosol_trajectory: Optional[np.ndarray],
+    links: dict,
+    noise_std: float,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """
+    Compute z_T evolution.
+
+    z_T(t) = L_TT @ z_T(t-1) + L_TW @ z_W(t)
+             + L_TF_co2 · co2(t) + L_TF_aer · aer(t) + eps
+
+    Args
+    ----
+    z_slp : (n_slp, T)    full SLP-latent trajectory (already computed by SAVAR).
+    co2_trajectory : (n_co2, T) or None    CO2 latent trajectory (or None if disabled).
+    aerosol_trajectory : (n_aer, T) or None    aerosol latent trajectory.
+    links : dict          from ``build_temp_links``.
+    noise_std : float     Gaussian noise std on z_T innovation.
+    rng : np.random.Generator
+
+    Returns
+    -------
+    z_T : (n_temp, T)
+    """
+    L_TT = links["L_TT"]
+    L_TW = links["L_TW"]
+    L_TF_co2 = links["L_TF_co2"]
+    L_TF_aer = links["L_TF_aer"]
+
+    n_temp = L_TT.shape[0]
+    T = z_slp.shape[1]
+    z_t = np.zeros((n_temp, T))
+
+    # Initial condition: small random, driven purely by SLP + forcing at t=0
+    z_t[:, 0] = L_TW @ z_slp[:, 0] + rng.normal(scale=noise_std, size=n_temp)
+    if co2_trajectory is not None and L_TF_co2.shape[1] > 0:
+        z_t[:, 0] = z_t[:, 0] + L_TF_co2 @ co2_trajectory[:, 0]
+    if aerosol_trajectory is not None and L_TF_aer.shape[1] > 0:
+        z_t[:, 0] = z_t[:, 0] + L_TF_aer @ aerosol_trajectory[:, 0]
+
+    for t in range(1, T):
+        ar_term = L_TT @ z_t[:, t - 1]
+        slp_term = L_TW @ z_slp[:, t]
+        forcing_term = np.zeros(n_temp)
+        if co2_trajectory is not None and L_TF_co2.shape[1] > 0:
+            forcing_term = forcing_term + L_TF_co2 @ co2_trajectory[:, t]
+        if aerosol_trajectory is not None and L_TF_aer.shape[1] > 0:
+            forcing_term = forcing_term + L_TF_aer @ aerosol_trajectory[:, t]
+        noise = rng.normal(scale=noise_std, size=n_temp)
+        z_t[:, t] = ar_term + slp_term + forcing_term + noise
+
+    return z_t
+
+
+def decode_temp_field(
+    z_t: np.ndarray,
+    w_t: np.ndarray,
+    obs_noise_scale: float,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """
+    Decode z_T → Temp field: T(x, t) = W_T @ z_T(t) + eps (Gaussian).
+
+    z_t : (n_temp, T)
+    w_t : (n_temp, nx, ny)
+    Returns (nx * ny, T) — same layout as ``savar.npy`` / ``pr.npy``.
+    """
+    n_temp, nx, ny = w_t.shape
+    w_flat = w_t.reshape(n_temp, nx * ny)
+    deterministic = w_flat.T @ z_t
+    noise = rng.normal(scale=obs_noise_scale, size=deterministic.shape)
+    return deterministic + noise
+
+
+# --- High-level orchestrator -----------------------------------------------
+
+
+def generate_temperature(
+    slp_field: np.ndarray,
+    slp_mode_weights: np.ndarray,
+    co2_trajectory: Optional[np.ndarray],
+    aerosol_trajectory: Optional[np.ndarray],
+    n_per_col: int,
+    comp_size: int,
+    nx: int,
+    ny: int,
+    save_dir: Path,
+    random_seed: int,
+    *,
+    n_temp_modes: int,
+    ar_diag_range: Tuple[float, float],
+    slp_effect_strength: float,
+    co2_effect_strength: float,
+    aerosol_effect_strength: float,
+    gamma_shape_kernel_scale: float,
+    latent_noise_std: float = DEFAULT_LATENT_NOISE_STD,
+    obs_noise_scale: float = DEFAULT_OBS_NOISE_SCALE,
+    target_snr: float = DEFAULT_TEMP_TARGET_SNR,
+) -> dict:
+    """
+    Build temperature modes/links, compute z_T, decode Temp field, save artefacts.
+
+    Also builds and saves ``W_k_gt`` (Gamma-shape projector) so ``precipitation.py``
+    can consume it when generating precip with the Gamma likelihood.
+
+    Returns a dict mapping artefact name → saved Path.
+
+    Inputs
+    ------
+    slp_field : (spatial, T)         typically ``savar_model.data_field``.
+    slp_mode_weights : (n_slp, nx, ny)   SLP mixing matrix, used to project SLP
+        obs onto z_W (which is what drives z_T here).
+    co2_trajectory / aerosol_trajectory : (n_forc, T) or None    from SAVAR generator.
+    """
+    save_dir = Path(save_dir)
+    rng = np.random.default_rng(random_seed)
+    n_slp = slp_mode_weights.shape[0]
+    T = slp_field.shape[1]
+    n_co2 = 0 if co2_trajectory is None else co2_trajectory.shape[0]
+    n_aer = 0 if aerosol_trajectory is None else aerosol_trajectory.shape[0]
+
+    logger.info(
+        "[TEMP] start: n_temp=%d, n_co2=%d, n_aer=%d, T=%d",
+        n_temp_modes,
+        n_co2,
+        n_aer,
+        T,
+    )
+
+    # --- Spatial templates for Temp obs ---
+    w_t = build_temp_modes(n_temp_modes, nx, ny, comp_size, n_per_col, rng)
+
+    # --- Mode centres for link building ---
+    slp_centres = np.asarray([_grid_slot_centre(idx, n_per_col) for idx in range(n_per_col**2)])[:n_slp]
+    temp_centres = np.asarray([_template_centre(w_t[t], nx, ny) for t in range(n_temp_modes)])
+
+    # --- Links ---
+    links = build_temp_links(
+        temp_centres=temp_centres,
+        slp_centres=slp_centres,
+        n_co2=n_co2,
+        n_aerosol=n_aer,
+        ar_diag_range=ar_diag_range,
+        slp_effect_strength=slp_effect_strength,
+        co2_effect_strength=co2_effect_strength,
+        aerosol_effect_strength=aerosol_effect_strength,
+        rng=rng,
+    )
+    logger.info(
+        "[TEMP] links: L_TT %s (diag mean=%.3f), L_TW %s (nonzero=%d), " "L_TF_co2 %s, L_TF_aer %s",
+        links["L_TT"].shape,
+        float(np.diag(links["L_TT"]).mean()),
+        links["L_TW"].shape,
+        int(np.count_nonzero(links["L_TW"])),
+        links["L_TF_co2"].shape,
+        links["L_TF_aer"].shape,
+    )
+
+    # --- Project SLP obs onto z_W ---
+    z_slp = slp_mode_weights.reshape(n_slp, -1) @ slp_field  # (n_slp, T)
+
+    # --- z_T trajectory ---
+    z_t = compute_temp_latents(
+        z_slp=z_slp,
+        co2_trajectory=co2_trajectory,
+        aerosol_trajectory=aerosol_trajectory,
+        links=links,
+        noise_std=latent_noise_std,
+        rng=rng,
+    )
+
+    # --- Rescale W_T so the decoded signal hits target_snr vs the obs noise ---
+    # Only the pixels covered by the modes carry signal; measure std there so
+    # the SNR target refers to the active region, not the empty background.
+    w_t_flat = w_t.reshape(n_temp_modes, -1)
+    det = w_t_flat.T @ z_t  # (spatial, T)
+    active = np.abs(w_t_flat).sum(axis=0) > 0
+    sig_std = det[active].std() if active.any() else det.std()
+    if sig_std > 1e-12:
+        w_scale = (obs_noise_scale * target_snr) / sig_std
+        w_t = w_t * w_scale
+        logger.info(
+            "[TEMP] rescaled W_T by %.2f: active-pixel signal std %.4f → %.4f " "(obs noise %.2f, target SNR %.1f)",
+            w_scale,
+            sig_std,
+            sig_std * w_scale,
+            obs_noise_scale,
+            target_snr,
+        )
+
+    # --- Decode Temp obs ---
+    temp_field = decode_temp_field(z_t=z_t, w_t=w_t, obs_noise_scale=obs_noise_scale, rng=rng)
+
+    # --- Build Gamma-shape projector (consumed by precipitation.py in v2 mode) ---
+    precip_pixel_coords = _pixel_coords(nx, ny)
+    w_k_gt = build_temp_gamma_projector(
+        temp_centres=temp_centres,
+        precip_pixel_coords=precip_pixel_coords,
+        kernel_scale=gamma_shape_kernel_scale,
+        rng=rng,
+    )
+    logger.info(
+        "[TEMP] W_k_gt shape=%s, mean=%.3f, min=%.3f, max=%.3f",
+        w_k_gt.shape,
+        float(w_k_gt.mean()),
+        float(w_k_gt.min()),
+        float(w_k_gt.max()),
+    )
+
+    # --- Save artefacts ---
+    paths = {
+        "temp": save_dir / "temp.npy",
+        "temp_mode_weights": save_dir / "temp_mode_weights.npy",
+        "temp_latent": save_dir / "temp_latent_trajectory.npy",
+        "temp_link_coeffs": save_dir / "temp_link_coeffs.npy",
+        "gamma_shape_projector": save_dir / "gamma_shape_projector.npy",
+    }
+    np.save(paths["temp"], temp_field)
+    np.save(paths["temp_mode_weights"], w_t)
+    np.save(paths["temp_latent"], z_t)
+    # Save links dict as a 0-d object array to keep structure at load time.
+    np.save(paths["temp_link_coeffs"], np.asarray(links, dtype=object))
+    np.save(paths["gamma_shape_projector"], w_k_gt)
+    logger.info("[TEMP] saved %d artefacts to %s", len(paths), save_dir)
+
+    return paths

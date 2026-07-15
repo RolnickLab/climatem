@@ -310,10 +310,12 @@ def create_forcing_links_coeffs(
 
         for mode_idx in affected:
             strength = aerosol_effect_strength * (0.7 + 0.6 * np.random.rand())
-            # 70% chance the aerosol effect is negative (cooling), reflecting
-            # the dominant real-world radiative effect of sulphate aerosols
-            if np.random.rand() > 0.3:
-                strength = -strength
+            # Aerosol→mode coefficients are kept positive so the correlation between
+            # aerosol trajectory and mode is directly visible. Previously ~70% were
+            # flipped negative to model the radiative-forcing convention, but combined
+            # with the negative-signed aerosol trajectory it produced a double negative
+            # (net positive effect) that was confusing to interpret and didn't add
+            # realism since the observation is SLP, not temperature.
             lag = -np.random.choice([1, 2, 3])
             if mode_idx not in forcing_links:
                 forcing_links[mode_idx] = []
@@ -473,7 +475,7 @@ def _build_forcing_dict(
     return forcing_dict
 
 
-def generate_save_savar_data(
+def generate_save_savar_data(  # noqa: C901
     save_dir_path,
     name,
     time_len=10_000,
@@ -517,6 +519,22 @@ def generate_save_savar_data(
     scenario_amplitude_scale=1.0,
     # New CO2 waypoint keys (3rd segment)
     aerosol_timing_stagger=0.3,
+    # Multi-variable SAVAR (precipitation, gated)
+    enable_precip=False,
+    # Multi-variable SAVAR v2 (temperature intermediate + Gamma likelihood + slow dynamics)
+    # All flags default off — backward-compatible with existing configs.
+    enable_temp=False,
+    n_temp_latents=3,
+    temp_ar_diag_range=(0.5, 0.8),
+    temp_slp_effect_strength=0.4,
+    temp_co2_effect_strength=0.5,
+    temp_aerosol_effect_strength=0.3,
+    gamma_k_min=0.5,
+    gamma_shape_kernel_scale=5.0,
+    enable_slow_dynamics=False,
+    slow_drift_correlation_time=2000,
+    slow_drift_amplitude=0.15,
+    slow_variance_amplitude=0.3,
 ):
     """
     Generate a complete SAVAR dataset and persist all artefacts to disk.
@@ -832,6 +850,29 @@ def generate_save_savar_data(
     with open(params_path, "w") as json_file:
         json.dump(parameters_copy, json_file, indent=4, default=np_encoder)
 
+    # --- v2: Pre-generate slow mean/variance signal (feeds z_W only) --------
+    # SAVAR expects arrays of length time_len + transient (transient=200 default).
+    slow_dynamics_kwargs = {}
+    slow_dynamics_arrays = None
+    if enable_slow_dynamics:
+        from climatem.synthetic_data.savar import generate_slow_dynamics
+
+        transient_default = 200  # matches SAVAR default; keep in sync
+        slow_dynamics_arrays = generate_slow_dynamics(
+            n_climate_modes=modes_weights.shape[0],
+            total_length=time_len + transient_default,
+            correlation_time=slow_drift_correlation_time,
+            drift_amplitude=slow_drift_amplitude,
+            variance_amplitude=slow_variance_amplitude,
+            rng=np.random.default_rng(0),
+        )
+        slow_dynamics_kwargs = {
+            "slow_drift_latent": slow_dynamics_arrays["drift_latent"],
+            "slow_variance_env": slow_dynamics_arrays["variance_env"],
+            "slow_variance_noise_latent": slow_dynamics_arrays["variance_noise_latent"],
+        }
+        logger.info("[SLOW] pre-generated slow dynamics for z_W (n_climate=%d)", modes_weights.shape[0])
+
     # Add the parameters
     if not is_forced:
         savar_model = SAVAR(
@@ -844,6 +885,7 @@ def generate_save_savar_data(
             linearity=linearity,
             poly_degrees=poly_degrees,
             output_save_dir=str(savar_dataset_dir),
+            **slow_dynamics_kwargs,
         )
     else:
         savar_model = SAVAR(
@@ -861,6 +903,7 @@ def generate_save_savar_data(
             linearity=linearity,
             poly_degrees=poly_degrees,
             output_save_dir=str(savar_dataset_dir),
+            **slow_dynamics_kwargs,
         )
 
     # Generate data with noise (baseline behavior: noise added to data_field before dynamics)
@@ -918,6 +961,68 @@ def generate_save_savar_data(
         save_dir=savar_dataset_dir,
         scenario=scenario,
     )
+
+    # --- Multi-variable SAVAR: optional Temp + Precip fields ------------------
+    # Gated by enable_temp / enable_precip. Order: Temp must run first when both
+    # are on so precip's Gamma-shape channel can consume z_T + W_k_gt.
+    # See docs/MULTIVAR_V2_GUIDE.md for the SLP → Temp → Precip architecture.
+    z_t_for_precip = None
+    w_k_gt_for_precip = None
+    if enable_temp:
+        from climatem.synthetic_data.temperature import generate_temperature
+
+        temp_paths = generate_temperature(
+            slp_field=savar_model.data_field,
+            slp_mode_weights=modes_weights,
+            co2_trajectory=savar_model.co2_latent_trajectory,
+            aerosol_trajectory=savar_model.aerosol_latent_trajectory,
+            n_per_col=n_per_col,
+            comp_size=comp_size,
+            nx=nx,
+            ny=ny,
+            save_dir=savar_dataset_dir,
+            random_seed=1,
+            n_temp_modes=n_temp_latents,
+            ar_diag_range=temp_ar_diag_range,
+            slp_effect_strength=temp_slp_effect_strength,
+            co2_effect_strength=temp_co2_effect_strength,
+            aerosol_effect_strength=temp_aerosol_effect_strength,
+            gamma_shape_kernel_scale=gamma_shape_kernel_scale,
+        )
+        # Load back z_T and W_k_gt so precip can use the Gamma likelihood.
+        z_t_for_precip = np.load(temp_paths["temp_latent"])
+        w_k_gt_for_precip = np.load(temp_paths["gamma_shape_projector"])
+
+    if enable_precip:
+        from climatem.synthetic_data.precipitation import generate_precipitation
+
+        generate_precipitation(
+            slp_field=savar_model.data_field,
+            mode_weights=modes_weights,
+            n_per_col=n_per_col,
+            comp_size=comp_size,
+            nx=nx,
+            ny=ny,
+            save_dir=savar_dataset_dir,
+            random_seed=0,
+            # v2: passing both triggers the Gamma path (SLP-driven mean, Temp-driven shape)
+            z_t=z_t_for_precip,
+            w_k_gt=w_k_gt_for_precip,
+            gamma_k_min=gamma_k_min,
+        )
+
+    # --- Save slow-dynamics diagnostics --------------------------------------
+    if slow_dynamics_arrays is not None:
+        if slow_dynamics_arrays["drift_latent"] is not None:
+            np.save(savar_dataset_dir / "slow_drift_latent.npy", slow_dynamics_arrays["drift_latent"])
+        if slow_dynamics_arrays["variance_env"] is not None:
+            np.save(savar_dataset_dir / "slow_variance_env.npy", slow_dynamics_arrays["variance_env"])
+        if slow_dynamics_arrays["variance_noise_latent"] is not None:
+            np.save(
+                savar_dataset_dir / "slow_variance_noise_latent.npy",
+                slow_dynamics_arrays["variance_noise_latent"],
+            )
+        logger.info("[SLOW] saved slow-dynamics artefacts to %s", savar_dataset_dir)
 
     logger.info("%s DONE!", name)
 

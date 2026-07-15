@@ -162,6 +162,7 @@ class modelParams:
         instantaneous: bool = False,  # Allow instantaneous connections?
         no_w_constraint: bool = False,  # If True, no single parent assumption i.e. no causal graph
         tied_w: bool = False,  # NOT SURE, to clarify
+        nonneg_decoder: bool = False,  # Enforce climate decoder W ≥ 0 (CDSD-style). With this, "background" pixels collapse to 0 naturally and no spare background latent is needed.
         nonlinear_mixing: bool = True,  # If False, latent dynamics are linear
         num_hidden_mixing: int = 16,  # MLP params for latent dynamics if non-linear
         num_layers_mixing: int = 2,
@@ -185,10 +186,20 @@ class modelParams:
         n_forced_latents_co2: int = 1,  # NEW: Number of latent dimensions for CO2 forcing
         n_forced_latents_aerosol: int = 2,  # NEW: Number of latent dimensions for aerosol forcing
         forcing_arch: str = "baseline",  # NEW: baseline | transitioned | predefined
+        # Multi-variable SAVAR Phase 3 (precipitation head): NEW downstream z_P latents.
+        # When n_precip_latents > 0 and precip_w is provided, model adds a PrecipHead
+        # that learns z_W -> z_P edges (mask L) and decodes pr via a frozen W_P.
+        n_precip_latents: int = 0,
+        # Multi-variable SAVAR v2 (SLP → Temp → Precip). Temp is a full AR latent block
+        # with its own decoder W_temp; when >0 the encoder becomes dual-channel and
+        # z = [z_W, z_T, z_F]. See docs/MULTIVAR_V2_GUIDE.md.
+        n_temp_latents: int = 0,
+        dual_channel_encoder: bool = False,  # auto-enabled downstream when n_temp_latents > 0
     ):
         self.instantaneous = instantaneous
         self.no_w_constraint = no_w_constraint
         self.tied_w = tied_w
+        self.nonneg_decoder = nonneg_decoder
         self.nonlinear_mixing = nonlinear_mixing
         self.nonlinear_dynamics = nonlinear_dynamics
         self.num_hidden = num_hidden
@@ -212,6 +223,9 @@ class modelParams:
         self.n_forced_latents_co2 = n_forced_latents_co2
         self.n_forced_latents_aerosol = n_forced_latents_aerosol
         self.forcing_arch = forcing_arch
+        self.n_precip_latents = n_precip_latents
+        self.n_temp_latents = n_temp_latents
+        self.dual_channel_encoder = dual_channel_encoder or (n_temp_latents > 0)
 
 
 class optimParams:
@@ -251,6 +265,7 @@ class optimParams:
         sparsity_h_threshold: float = 0.0001,
         sparsity_min_iter_convergence: float = 1_000,
         sparsity_upper_threshold: float = 0.5,
+        sparsity_forcing_weight: float = 1.0,  # Scale on forcing→climate edges in sparsity L1; <1 protects weak forcing edges from being pruned first
         acyclic_mu_init: float = 1,
         acyclic_mu_mult_factor: float = 2,
         acyclic_omega_gamma: float = 0.01,
@@ -263,6 +278,8 @@ class optimParams:
         forcing_aerosol_coeff: float = 10.0,  # Weight for aerosol forcing reconstruction loss
         forcing_latent_supervision_coeff: float = 10.0,  # Weight for direct forcing latent supervision loss
         decoder_utilization_coeff: float = 0.1,  # Penalty coefficient for underutilized forcing latent decoder weights
+        precip_recons_coeff: float = 1.0,  # Weight on pr-reconstruction loss when the model has a PrecipHead (Phase 3)
+        temp_recons_coeff: float = 1.0,  # Weight on Temp-reconstruction MSE when the model has a Temp head (v2 architecture)
         min_forcing_decoder_norm: float = 1.5,  # Target minimum L2 norm for forcing latent decoder weights
         udpate_ALM_using_valid: bool = True,  # If False use training loss convergence if True uses valid loss convergence
         udpate_ALM_using_nll: bool = True,  # If False use augmented loss convergence if True uses NLL convergence
@@ -302,6 +319,7 @@ class optimParams:
         self.sparsity_h_threshold = sparsity_h_threshold
         self.sparsity_min_iter_convergence = sparsity_min_iter_convergence
         self.sparsity_upper_threshold = sparsity_upper_threshold
+        self.sparsity_forcing_weight = sparsity_forcing_weight
 
         self.acyclic_mu_init = acyclic_mu_init
         self.acyclic_mu_mult_factor = acyclic_mu_mult_factor
@@ -316,6 +334,8 @@ class optimParams:
         self.forcing_aerosol_coeff = forcing_aerosol_coeff
         self.forcing_latent_supervision_coeff = forcing_latent_supervision_coeff
         self.decoder_utilization_coeff = decoder_utilization_coeff
+        self.precip_recons_coeff = precip_recons_coeff
+        self.temp_recons_coeff = temp_recons_coeff
         self.min_forcing_decoder_norm = min_forcing_decoder_norm
 
         self.udpate_ALM_using_valid = udpate_ALM_using_valid
@@ -351,6 +371,7 @@ class savarParams:
         comp_size: int = 10,  # Size of each spatial component/mode
         noise_val: float = 0.02,  # Noise strength relative to signal (higher = noisier data)
         n_per_col: int = 2,  # Number of grid points per row/column in square spatial grid (total spatial size = n_per_col^2 * comp_size)
+        n_extra_climate_latents: int = 0,  # Spare climate latents added beyond the n_per_col^2 GT modes; lets one absorb the background pattern
         # Causal graph structure
         difficulty: str = "easy",  # Complexity of causal graph: "easy" (sparse), "med_easy", "med_hard", "hard" (dense/complex)
         # Seasonality parameters
@@ -407,11 +428,31 @@ class savarParams:
         scenario: str = None,  # CMIP6 scenario name: "piControl", "historical", "ssp119", "ssp126", "ssp245", "ssp370", "ssp585". Overrides individual forcing fields when set.
         scenario_overrides: dict = None,  # Raw absolute values to shallow-override specific forcing fields from the scenario preset (not re-scaled by scenario_amplitude_scale)
         scenario_amplitude_scale: float = 1.0,  # Multiplier on CO2 amplitudes (f_1, f_2, f_3) and aerosol_scale when using a scenario preset
+        # Multi-variable SAVAR — precipitation (see docs/chat_summary_multivar_savar.md; defaults live in climatem/synthetic_data/precipitation.py)
+        enable_precip: bool = False,  # Generate an additional pr.npy field driven by SLP modes + CO2 + aerosols (downstream-only, no AR)
+        # Multi-variable SAVAR v2 — Temperature intermediate latent (see docs/MULTIVAR_V2_GUIDE.md)
+        # z_T is an AR latent driven by z_W(t) + forcings. Its own decoder W_T produces Temp obs.
+        # It modulates precip via the Gamma shape parameter k(x) = softplus(W_k_gt · z_T).
+        enable_temp: bool = False,  # Generate a Temp field and z_T trajectory alongside SLP
+        n_temp_latents: int = 3,  # Number of temperature latent modes
+        temp_ar_diag_range: tuple = (0.5, 0.8),  # Diagonal (persistence) range for L_TT
+        temp_slp_effect_strength: float = 0.4,  # Max magnitude for SLP → Temp coefficients (L_TW)
+        temp_co2_effect_strength: float = 0.5,  # CO2 → Temp coefficient magnitude (positive)
+        temp_aerosol_effect_strength: float = 0.3,  # aerosol → Temp coefficient magnitude (positive, per aerosol sign convention)
+        # Gamma likelihood parameters (only used when enable_precip=True in v2 mode)
+        gamma_k_min: float = 0.5,  # Floor on Gamma shape k(x); guards NLL against blow-up
+        gamma_shape_kernel_scale: float = 5.0,  # Spatial decay for W_k_gt kernel between temp modes and precip pixels
+        # Slow mean/variance signal (red-ellipse "Slow changes in mean/variance" in diagram — feeds z_W only)
+        enable_slow_dynamics: bool = False,
+        slow_drift_correlation_time: int = 2000,  # OU relaxation time (much longer than tau or forcing timescales)
+        slow_drift_amplitude: float = 0.15,  # Std of additive slow-mean signal, relative to z_W amplitude
+        slow_variance_amplitude: float = 0.3,  # Relative amplitude of the noise-std envelope (0 disables the variance channel)
     ):
         self.time_len = time_len
         self.comp_size = comp_size
         self.noise_val = noise_val
         self.n_per_col = n_per_col
+        self.n_extra_climate_latents = n_extra_climate_latents
         self.difficulty = difficulty
         self.seasonality = seasonality
         self.periods = periods
@@ -450,6 +491,23 @@ class savarParams:
         self.scenario = scenario
         self.scenario_overrides = scenario_overrides
         self.scenario_amplitude_scale = scenario_amplitude_scale
+        # Multi-variable SAVAR
+        self.enable_precip = enable_precip
+        # Multi-variable SAVAR v2 — Temperature
+        self.enable_temp = enable_temp
+        self.n_temp_latents = n_temp_latents
+        self.temp_ar_diag_range = temp_ar_diag_range
+        self.temp_slp_effect_strength = temp_slp_effect_strength
+        self.temp_co2_effect_strength = temp_co2_effect_strength
+        self.temp_aerosol_effect_strength = temp_aerosol_effect_strength
+        # Gamma likelihood parameters
+        self.gamma_k_min = gamma_k_min
+        self.gamma_shape_kernel_scale = gamma_shape_kernel_scale
+        # Slow mean/variance
+        self.enable_slow_dynamics = enable_slow_dynamics
+        self.slow_drift_correlation_time = slow_drift_correlation_time
+        self.slow_drift_amplitude = slow_drift_amplitude
+        self.slow_variance_amplitude = slow_variance_amplitude
 
 
 class rolloutParams:

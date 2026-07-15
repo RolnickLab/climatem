@@ -70,6 +70,74 @@ def normalize_transition_matrix(phi: np.ndarray, eps: float = 1e-8) -> np.ndarra
     return phi_normalized
 
 
+def generate_slow_dynamics(
+    n_climate_modes: int,
+    total_length: int,
+    correlation_time: int,
+    drift_amplitude: float,
+    variance_amplitude: float,
+    rng: np.random.Generator,
+) -> dict:
+    """
+    Pre-generate the "slow changes in mean/variance" signal for z_W.
+
+    Two independent OU processes with the same correlation time. Both are
+    generated in *latent* space (n_climate_modes) — the SAVAR generator
+    projects them to observation space via W^{-1} inside ``_create_linear``.
+
+    Args
+    ----
+    n_climate_modes : number of SLP latents (z_W).
+    total_length : time_length + transient (matches how ``_create_linear`` loops).
+    correlation_time : OU relaxation time in timesteps. Should be much longer
+        than any AR timescale and much longer than any forcing timescale.
+    drift_amplitude : std of the additive slow-mean signal per latent.
+        Set to 0 to disable the drift channel.
+    variance_amplitude : relative std of the noise-std envelope. env is
+        constructed so that E[env] ≈ 1. Set to 0 to disable the variance channel.
+    rng : np.random.Generator
+
+    Returns
+    -------
+    dict with keys:
+      * ``drift_latent`` : (n_climate_modes, total_length) or None
+      * ``variance_env`` : (total_length,) or None    positive envelope, mean ≈ 1
+      * ``variance_noise_latent`` : (n_climate_modes, total_length) or None
+        pre-drawn unit-variance noise for the variance channel
+
+    Note: for both channels we use the exact OU update:
+      x(t) = alpha * x(t-1) + sigma_eff * eps
+    with alpha = exp(-1 / correlation_time). Stationary variance = drift_amplitude^2
+    for the drift channel (single-latent view).
+    """
+    alpha = float(np.exp(-1.0 / max(correlation_time, 1)))
+    sigma_eff = float(np.sqrt(1.0 - alpha**2))
+
+    def _ou_process(scale: float, dim: int) -> np.ndarray:
+        x = np.zeros((dim, total_length))
+        x[:, 0] = scale * rng.normal(size=dim)
+        for t in range(1, total_length):
+            x[:, t] = alpha * x[:, t - 1] + scale * sigma_eff * rng.normal(size=dim)
+        return x
+
+    out = {"drift_latent": None, "variance_env": None, "variance_noise_latent": None}
+
+    if drift_amplitude > 0:
+        out["drift_latent"] = _ou_process(scale=drift_amplitude, dim=n_climate_modes)
+
+    if variance_amplitude > 0:
+        # Log-variance is an OU process → variance envelope = exp(OU), mean-normalized to 1.
+        log_env = _ou_process(scale=variance_amplitude, dim=1)[0]
+        env = np.exp(log_env)
+        env = env / env.mean()
+        out["variance_env"] = env
+        # Fresh unit-variance latent noise; multiplied by (env[t] - 1) at each step
+        # inside ``_create_linear`` to yield a time-varying-variance addition.
+        out["variance_noise_latent"] = rng.normal(size=(n_climate_modes, total_length))
+
+    return out
+
+
 def normalize_transition_with_forcing(
     phi_climate: np.ndarray, phi_forcing: np.ndarray, n_climate_modes: int, eps: float = 1e-8
 ) -> tuple:
@@ -184,6 +252,10 @@ class SAVAR:
         "model_seed",
         "nnar_model",
         "output_save_dir",
+        # Multi-variable SAVAR v2: slow mean/variance signal (feeds z_W only)
+        "slow_drift_latent",
+        "slow_variance_env",
+        "slow_variance_noise_latent",
     ]
 
     def __init__(
@@ -215,6 +287,14 @@ class SAVAR:
         verbose: bool = False,
         model_seed: int = None,
         output_save_dir: str = None,
+        # Multi-variable SAVAR v2: optional slow mean/variance signal — feeds z_W only.
+        # All three arrays are shape (n_climate_modes, time_length + transient) for
+        # drift/noise, (time_length + transient,) for env. When any is None the
+        # corresponding channel is disabled. See temperature.py for the AR-latent
+        # channel (z_T) and precipitation.py for the Gamma-shape channel.
+        slow_drift_latent: np.ndarray = None,
+        slow_variance_env: np.ndarray = None,
+        slow_variance_noise_latent: np.ndarray = None,
     ):
 
         self.links_coeffs = links_coeffs
@@ -244,6 +324,11 @@ class SAVAR:
         self.verbose = verbose
         self.model_seed = model_seed
         self.output_save_dir = output_save_dir
+
+        # Multi-variable SAVAR v2: slow mean/variance signal (feeds z_W only)
+        self.slow_drift_latent = slow_drift_latent
+        self.slow_variance_env = slow_variance_env
+        self.slow_variance_noise_latent = slow_variance_noise_latent
 
         # Computed attributes
         logger.debug("Creating attributes")
@@ -983,7 +1068,14 @@ class SAVAR:
             forcing_cfg.get("aerosol_warming_index", None),
             n_aerosol_latents,
         )
-        latent_signs = [-1.0] * n_aerosol_latents
+        # Aerosol trajectories are kept positive so the sign is interpretable directly
+        # (aerosol goes up → mode goes up, given a positive coefficient). Previously the
+        # trajectory was flipped negative to mimic the radiative-forcing convention, but
+        # combined with negative aerosol→mode coefficients this produced a double
+        # negative and a positive net effect that was confusing. The optional
+        # warming_index is retained as a hook if you ever want one latent with a
+        # different sign, but by default every latent is positive.
+        latent_signs = [1.0] * n_aerosol_latents
         if warming_index is not None and 0 <= warming_index < n_aerosol_latents:
             latent_signs[warming_index] = 1.0
 
@@ -1163,6 +1255,32 @@ class SAVAR:
         else:
             logger.info("create_linear (no forcing: S_t = W^{-1}·P·W·S)")
 
+        # --- Multi-variable SAVAR v2: prep slow mean/variance channels ---
+        # (Only touch z_W; z_T and z_P are computed post-hoc in the orchestrator.)
+        has_slow_drift = self.slow_drift_latent is not None
+        has_slow_variance = self.slow_variance_env is not None and self.slow_variance_noise_latent is not None
+        slow_drift_torch = None
+        slow_variance_env_torch = None
+        slow_variance_noise_torch = None
+        if has_slow_drift:
+            slow_drift_torch = torch.tensor(self.slow_drift_latent, device=dev, dtype=dtype)  # (n_climate, time_len)
+            logger.info(
+                "[SLOW] additive drift enabled: latent shape=%s, mean=%.4f, std=%.4f",
+                tuple(slow_drift_torch.shape),
+                float(slow_drift_torch.mean()),
+                float(slow_drift_torch.std()),
+            )
+        if has_slow_variance:
+            slow_variance_env_torch = torch.tensor(self.slow_variance_env, device=dev, dtype=dtype)  # (time_len,)
+            slow_variance_noise_torch = torch.tensor(
+                self.slow_variance_noise_latent, device=dev, dtype=dtype
+            )  # (n_climate, time_len)
+            logger.info(
+                "[SLOW] variance envelope enabled: env range=[%.3f, %.3f]",
+                float(slow_variance_env_torch.min()),
+                float(slow_variance_env_torch.max()),
+            )
+
         # data_field = deepcopy(self.data_field)
         data_field = torch.Tensor(self.data_field).to(device="cuda")
         if self.verbose:
@@ -1191,8 +1309,23 @@ class SAVAR:
                 forcing_contrib_obs = weights_inv @ forcing_contrib_latent
                 ar_contribution += forcing_contrib_obs
 
-            # S_t = AR_contribution + forcing_contribution
-            # Noise is already in data_field (added before dynamics by _add_noise_field)
+            # Multi-variable SAVAR v2 additions (both latent-space, projected via W^{-1})
+            if has_slow_drift:
+                # Additive slow mean drift for z_W
+                drift_obs = weights_inv @ slow_drift_torch[:, t : t + 1]
+                ar_contribution += drift_obs
+            if has_slow_variance:
+                # Multiplicative slow variance: adds extra latent noise scaled by env[t].
+                # env is normalized around 1; subtract 1 so this is a *deviation* from
+                # baseline noise (which is already baked into data_field).
+                deviation = slow_variance_env_torch[t] - 1.0
+                if abs(float(deviation)) > 1e-8:
+                    extra_noise_latent = deviation * slow_variance_noise_torch[:, t : t + 1]
+                    extra_noise_obs = weights_inv @ extra_noise_latent
+                    ar_contribution += extra_noise_obs
+
+            # S_t = AR_contribution + forcing_contribution [+ slow drift + var-modulated noise]
+            # Baseline noise is already in data_field (added before dynamics by _add_noise_field)
             data_field[..., t : t + 1] += ar_contribution
 
         self.data_field = data_field[..., self.transient :].detach().cpu().numpy()
