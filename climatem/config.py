@@ -195,6 +195,7 @@ class modelParams:
         # z = [z_W, z_T, z_F]. See docs/MULTIVAR_V2_GUIDE.md.
         n_temp_latents: int = 0,
         dual_channel_encoder: bool = False,  # auto-enabled downstream when n_temp_latents > 0
+        init_heads_from_gt: bool = False,  # DEBUG ONLY: initialise learnable W_k / W_T from GT artefacts. Leaks GT into the model — keep False for benchmark runs; failures are findings.
     ):
         self.instantaneous = instantaneous
         self.no_w_constraint = no_w_constraint
@@ -229,6 +230,7 @@ class modelParams:
         # (TempHead) uses n_temp_latents>0 with dual off; dual-channel mode
         # encodes Temp as variable 2 (d=2) and disables TempHead.
         self.dual_channel_encoder = dual_channel_encoder
+        self.init_heads_from_gt = init_heads_from_gt
 
 
 class optimParams:

@@ -480,6 +480,18 @@ saved to the dataset directory for direct inspection.
 
 ## 9. What is and isn't identifiable
 
+> **Benchmark philosophy (July 2026).** This dataset exists to measure PICABU
+> honestly before real data — the data generation must be *right* (physically
+> sensible, non-degenerate SNR, well-defined GT), but the model gets **no GT
+> crutches**: learnable parameters (`W_k`, `W_T`, `L_TW`) start from random
+> init (`model_params.init_heads_from_gt=False`, the default; the flag exists
+> for debugging only). Frozen `W_P` is the one exception — it is part of the
+> mentor-agreed head *design*, not an initialisation aid. If the model fails
+> to recover something, that is a reportable finding, not a reason to tune
+> the generator. `temp_slp_lag` is an explicit design knob: lag-0 GT vs the
+> lagged-only model class is a deliberate misspecification experiment, not a
+> bug to hide.
+
 **Should recover well**:
 - SLP mode shapes (via the existing `W` decoder + Hungarian alignment).
 - Temp mode shapes (via `W_T` — initialised from GT and refined during training).

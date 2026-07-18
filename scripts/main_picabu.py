@@ -277,8 +277,17 @@ def main(experiment_params, data_params, train_params, model_params, optim_param
             # v2: Temp head + Gamma-shape channel. Values default to None/0 in the
             # model constructor, so old configs behave identically.
             n_temp_latents=getattr(model_params, "n_temp_latents", 0),
-            temp_w_init=getattr(datamodule, "temp_w", None),
-            gamma_shape_projector_init=getattr(datamodule, "gt_gamma_shape_projector", None),
+            # GT initialisation of learnable head params is DEBUG ONLY — it leaks
+            # ground truth into the model and doesn't exist on real data. Benchmark
+            # runs learn W_k / W_T from random init; GT stays evaluation-only.
+            temp_w_init=(
+                getattr(datamodule, "temp_w", None) if getattr(model_params, "init_heads_from_gt", False) else None
+            ),
+            gamma_shape_projector_init=(
+                getattr(datamodule, "gt_gamma_shape_projector", None)
+                if getattr(model_params, "init_heads_from_gt", False)
+                else None
+            ),
             gamma_k_min=getattr(savar_params, "gamma_k_min", 0.5),
             dual_channel=model_params.dual_channel_encoder,
         )
