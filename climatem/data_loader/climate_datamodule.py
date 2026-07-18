@@ -113,6 +113,8 @@ class ClimateDataModule(LightningDataModule):
         # (all False) and the SAVAR cache-key + generation both silently skip v2.
         enable_temp: bool = False,
         n_temp_latents: int = 3,
+        temp_slp_lag: int = 0,
+        dual_channel_encoder: bool = False,
         temp_ar_diag_range: tuple = (0.5, 0.8),
         temp_slp_effect_strength: float = 0.4,
         temp_co2_effect_strength: float = 0.5,

@@ -195,6 +195,8 @@ def main(experiment_params, data_params, train_params, model_params, optim_param
             # _temp3_slow2000 suffix, and generation actually produces temp.npy.
             enable_temp=savar_params.enable_temp,
             n_temp_latents=savar_params.n_temp_latents,
+            temp_slp_lag=savar_params.temp_slp_lag,
+            dual_channel_encoder=model_params.dual_channel_encoder,
             temp_ar_diag_range=savar_params.temp_ar_diag_range,
             temp_slp_effect_strength=savar_params.temp_slp_effect_strength,
             temp_co2_effect_strength=savar_params.temp_co2_effect_strength,
@@ -213,6 +215,10 @@ def main(experiment_params, data_params, train_params, model_params, optim_param
 
     # WE SHOULD REMOVE THIS, and initialize with params
     d = len(data_params.in_var_ids)
+    if getattr(model_params, "dual_channel_encoder", False) and "savar" in data_params.in_var_ids:
+        # Goal architecture: Temp is stacked as encoder variable 2 by the SAVAR
+        # loader, so the model runs with d=2 even though in_var_ids=["savar"].
+        d = 2
     logger.info(f"Using {d} variables")
     # num_input = (number of variables) * (time lags) * (spatial neighbourhood width).
     # With instantaneous connections we include the current time step (tau + 1);
@@ -274,6 +280,7 @@ def main(experiment_params, data_params, train_params, model_params, optim_param
             temp_w_init=getattr(datamodule, "temp_w", None),
             gamma_shape_projector_init=getattr(datamodule, "gt_gamma_shape_projector", None),
             gamma_k_min=getattr(savar_params, "gamma_k_min", 0.5),
+            dual_channel=model_params.dual_channel_encoder,
         )
 
     # Make folder to save run results

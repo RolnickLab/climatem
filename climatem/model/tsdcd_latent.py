@@ -479,6 +479,10 @@ class LatentTSDCD(nn.Module):
         temp_w_init: "np.ndarray | None" = None,
         gamma_shape_projector_init: "np.ndarray | None" = None,
         gamma_k_min: float = 0.5,
+        # Goal architecture: Temp encoded as variable 2 (d=2); z_T inside the
+        # transition; TempHead disabled; PrecipHead shape channel reads the
+        # var-1 posterior slice. Requires d >= 2 and use_forced_latents=False.
+        dual_channel: bool = False,
     ):
         """
         Args:
@@ -567,6 +571,23 @@ class LatentTSDCD(nn.Module):
                 "forcing_arch='predefined' requires use_forced_latents=False and d_z to include only climate latents."
             )
 
+        # Dual-channel mode (goal architecture): Temp is variable 2 of the encoder
+        # (d=2), z_T lives inside the transition with mask-discovered edges, and
+        # the main decoder's var-1 block reconstructs Temp. TempHead is NOT built
+        # (z_T comes from the posterior); PrecipHead's Gamma-shape channel reads
+        # z_T from the var-1 latent slice instead of a head projection.
+        self.dual_channel = dual_channel
+        if self.dual_channel and self.use_forced_latents:
+            raise NotImplementedError(
+                "dual_channel + use_forced_latents is not supported yet: forcing latents "
+                "are encoded globally but occupy per-variable d_z slots, which would "
+                "duplicate them into both variables' latent blocks. Run dual-channel "
+                "with use_forced_latents=False (forcings via use_exogenous conditioning "
+                "are also unsupported for now)."
+            )
+        if self.dual_channel and self.d < 2:
+            raise ValueError(f"dual_channel=True requires d >= 2 (got d={self.d}). Set d=2 in the caller.")
+
         # Phase 3 — optional PrecipHead. Constructed only when both knobs supply.
         # v2 mode is auto-triggered when n_temp_latents > 0 AND gamma_shape_projector_init
         # is provided — that adds the Temp-driven Gamma-shape channel inside PrecipHead.
@@ -580,24 +601,38 @@ class LatentTSDCD(nn.Module):
             # v2 auto-detection: if Temp is on AND we have a Gamma-shape projector,
             # tell PrecipHead the n_temp count + init W_k so it uses the Gamma path.
             v2_gamma = n_temp_latents > 0 and gamma_shape_projector_init is not None
+            w_k_init_eff = gamma_shape_projector_init if v2_gamma else None
+            n_temp_eff = n_temp_latents if v2_gamma else 0
+            if v2_gamma and self.dual_channel:
+                # z_T now comes from the var-1 posterior slice, which has d_z latents
+                # (n_temp GT modes + spares). Pad W_k_gt with small-random columns for
+                # the spare latents so shapes line up.
+                n_temp_eff = self.n_climate_latents
+                if w_k_init_eff.shape[1] < n_temp_eff:
+                    pad = np.random.default_rng(0).normal(
+                        scale=0.01, size=(w_k_init_eff.shape[0], n_temp_eff - w_k_init_eff.shape[1])
+                    )
+                    w_k_init_eff = np.concatenate([w_k_init_eff, pad], axis=1)
             self.precip_head = PrecipHead(
                 n_slp_latents=n_climate_latents,
                 n_precip_latents=n_precip_latents,
                 w_p_init=precip_w_init,
-                n_temp_latents=n_temp_latents if v2_gamma else 0,
-                w_k_init=gamma_shape_projector_init if v2_gamma else None,
+                n_temp_latents=n_temp_eff,
+                w_k_init=w_k_init_eff,
                 k_min=gamma_k_min,
             )
             logger.info(
-                "[PrecipHead] enabled: n_slp_latents=%d, n_precip_latents=%d, w_p shape=%s, gamma_v2=%s",
+                "[PrecipHead] enabled: n_slp_latents=%d, n_precip_latents=%d, w_p shape=%s, gamma_v2=%s, dual=%s",
                 n_climate_latents,
                 n_precip_latents,
                 precip_w_init.shape,
                 v2_gamma,
+                self.dual_channel,
             )
 
-        # v2 — optional TempHead. Requires an initialisation for W_T (the Temp decoder).
-        if n_temp_latents > 0 and temp_w_init is not None:
+        # v2 — optional TempHead (head-only mode ONLY). In dual-channel mode Temp is
+        # reconstructed by the main decoder's var-1 block, so no head is needed.
+        if n_temp_latents > 0 and temp_w_init is not None and not self.dual_channel:
             self.temp_head = TempHead(
                 n_slp_latents=self.n_climate_latents,
                 n_temp_latents=n_temp_latents,
@@ -1098,7 +1133,12 @@ class LatentTSDCD(nn.Module):
         precip_recons_loss = torch.tensor(0.0, device=x.device)
         temp_recons_loss = torch.tensor(0.0, device=x.device)
         z_t_target = None
-        if self.temp_head is not None:
+        if self.dual_channel:
+            # Goal architecture: z_T is the var-1 posterior slice — no head involved.
+            # Temp reconstruction is already inside the main ELBO (decoder var-1 block),
+            # so temp_recons_loss stays 0 here.
+            z_t_target = q_mu_y[:, 1, : self.n_climate_latents]
+        elif self.temp_head is not None:
             n_climate_latents = self.n_climate_latents
             z_w_target = q_mu_y[:, 0, :n_climate_latents]
             z_t_target, _temp_pred, temp_mse = self.temp_head(z_w_target, gt_temp)
@@ -1106,7 +1146,7 @@ class LatentTSDCD(nn.Module):
                 temp_recons_loss = temp_mse
         if self.precip_head is not None and gt_precip is not None:
             n_climate_latents = self.n_climate_latents
-            # q_mu_y: (batch, d, d_z); SAVAR has d=1 so we take feature dim 0.
+            # q_mu_y: (batch, d, d_z); var 0 is SLP in both modes.
             z_w_target = q_mu_y[:, 0, :n_climate_latents]
             _z_p, pr_out_a, k_or_none, gamma_nll = self.precip_head(z_w_target, z_t=z_t_target, gt_precip=gt_precip)
             if gamma_nll is not None:
@@ -2094,7 +2134,18 @@ class TransitionModelParamSharing(nn.Module):
             z.shape[0], -1
         )  # create a 2D tensor with shape (x.shape[0], self.d_z)
         embedded_z = self.embedding_transition(j_values)
-        masked_z = (mask * z).transpose(3, 2).reshape((z.shape[0], -1, self.d_z)).transpose(2, 1)
+        # z: (b, tau, d, d_z); mask: (b, tau, d_z, d*d_z) — rows are the current
+        # variable's d_z targets, columns span ALL d*d_z sources (cross-variable
+        # edges included). Flatten z's (d, d_z) into a single source axis so the
+        # elementwise product is valid for any d; the previous
+        # `(mask * z).transpose(3, 2)...` broadcast only worked for d=1.
+        b_sz, tau_sz, d_sz, dz_sz = z.shape
+        z_flat = z.reshape(b_sz, tau_sz, 1, d_sz * dz_sz)
+        masked = mask * z_flat  # (b, tau, d_z, d*d_z)
+        # Per-target flattened (tau, source) vector, ordered [tau outer, source inner]
+        # — identical ordering to the original d=1 path, and matches the MLP input
+        # dim d*d_z*tau from the constructor.
+        masked_z = masked.permute(0, 2, 1, 3).reshape(b_sz, self.d_z, tau_sz * d_sz * dz_sz)
         if forcing_co2 is not None and forcing_aerosol is not None:
             forcing_co2_expanded = forcing_co2.unsqueeze(1).expand(-1, self.d_z, -1)
             forcing_aerosol_expanded = forcing_aerosol.unsqueeze(1).expand(-1, self.d_z, -1)

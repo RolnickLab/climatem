@@ -1591,6 +1591,11 @@ class SavarPlotter(Plotter):
             from scipy.optimize import linear_sum_assignment
 
             mi = np.squeeze(modes_inferred)
+            # Dual-channel (d=2): align on the SLP (var-0) decoder block only; the
+            # Temp block keeps identity ordering via the existing unmatched-latents
+            # path below (they're appended after the matched climate permutation).
+            if mi.ndim == 3:
+                mi = mi[0]
             n_gt = modes_gt.shape[0]
             d_total = mat1_to_plot.shape[1]
             # Get the model's actual climate-latent count (rows that are climate).

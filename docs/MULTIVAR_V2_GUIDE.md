@@ -555,9 +555,16 @@ Post-training plots (once the plotting suite lands):
 | [scripts/main_picabu.py](../scripts/main_picabu.py)                               | edit        | Pass Temp/Gamma init to `LatentTSDCD`                          |
 | [configs/single_param_file_savar.json](../configs/single_param_file_savar.json)   | edit        | New fields, all defaulted to off                                |
 
-Not yet implemented (deferred to a follow-up):
-- Full dual-channel encoder (`W_temp` decoder, encoder input `2 × d_x`, block-diagonal orthogonality).
-- End-to-end CUDA smoke test (deferred to a compute node; SAVAR hardcodes CUDA).
+Implementation status of the goal architecture:
+- **Dual-channel encoder: IMPLEMENTED (July 2026)** via the native `d` dimension —
+  Temp is encoder variable 2 (`d=2`, per-variable `d_z=4`), the causal mask is
+  `(tau, 8, 8)` with cross-variable edges, so `L_TT` and SLP→Temp are
+  mask-discovered under the sparsity constraint. `TempHead` is disabled in this
+  mode; the Gamma-shape channel reads the var-1 posterior slice. GT generation
+  uses `temp_slp_lag=1` so the SLP→Temp edge is representable by the
+  lagged-only transition. Gate: `model_params.dual_channel_encoder`.
+- Still deferred: forcing latents in dual mode (`use_forced_latents` guarded),
+  per-variable unequal latent counts (spare-latent padding used instead).
 
 ---
 

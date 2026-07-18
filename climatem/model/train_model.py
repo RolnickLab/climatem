@@ -260,13 +260,16 @@ class TrainingLatent:
             self.acyclic_constraint_normalization = compute_dag_constraint(full_adjacency).item()
 
             if self.latent:
-                # Ortho normalization only applies to climate latents
+                # Ortho normalization only applies to climate latents.
+                # x model.d: with d>1 the summed per-variable ortho violations and the
+                # (d*d_z)^2 adjacency both scale with d — keep h magnitudes comparable
+                # to the d=1 case so ALM thresholds don't need retuning.
                 n_climate = getattr(model, "n_climate_latents", self.d_z)
-                self.ortho_normalization = self.d_x * n_climate
+                self.ortho_normalization = self.d_x * n_climate * model.d
                 if self.instantaneous:
-                    self.sparsity_normalization = (self.tau + 1) * self.d_z * self.d_z
+                    self.sparsity_normalization = (self.tau + 1) * (model.d * self.d_z) ** 2
                 else:
-                    self.sparsity_normalization = self.tau * self.d_z * self.d_z
+                    self.sparsity_normalization = self.tau * (model.d * self.d_z) ** 2
 
     def train_with_QPM(self):  # noqa: C901
         """
@@ -1742,8 +1745,12 @@ class TrainingLatent:
             w_climate = w[:, :, :n_climate]
             k = n_climate
 
-            i = 0
-            constraint = w_climate[i].T @ w_climate[i] - torch.eye(k, device=w.device)
+            # d > 1 (dual-channel): orthogonalise each variable's decoder block
+            # independently and SUM the violations — same (k, k) shape as d=1,
+            # so ALM gamma bookkeeping is unchanged.
+            constraint = torch.zeros(k, k, device=w.device)
+            for i in range(w_climate.shape[0]):
+                constraint = constraint + (w_climate[i].T @ w_climate[i] - torch.eye(k, device=w.device))
             h = constraint / self.ortho_normalization
         else:
             h = torch.as_tensor([0.0])
@@ -1784,7 +1791,11 @@ class TrainingLatent:
             if forcing_weight != 1.0:
                 inner = self.model.module if hasattr(self.model, "module") else self.model
                 n_climate = getattr(inner, "n_climate_latents", inner.d_z)
-                if 0 < n_climate < inner.d_z:
+                # d=1 only: with d>1 the adjacency is (tau, d*d_z, d*d_z) and the
+                # column slice [n_climate:] would span variable-1's latents, not
+                # forcing latents — mis-weighting cross-variable edges. Dual-channel
+                # runs use use_forced_latents=False anyway, so skip the reweighting.
+                if 0 < n_climate < inner.d_z and inner.d == 1:
                     adj = adj.clone()
                     adj[:, :n_climate, n_climate:] = adj[:, :n_climate, n_climate:] * forcing_weight
 

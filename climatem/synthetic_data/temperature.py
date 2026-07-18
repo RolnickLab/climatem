@@ -238,12 +238,18 @@ def compute_temp_latents(
     links: dict,
     noise_std: float,
     rng: np.random.Generator,
+    slp_lag: int = 0,
 ) -> np.ndarray:
     """
     Compute z_T evolution.
 
-    z_T(t) = L_TT @ z_T(t-1) + L_TW @ z_W(t)
+    z_T(t) = L_TT @ z_T(t-1) + L_TW @ z_W(t - slp_lag)
              + L_TF_co2 · co2(t) + L_TF_aer · aer(t) + eps
+
+    ``slp_lag`` controls the SLP → Temp coupling lag. The original v2 design
+    used lag 0 (instantaneous); the dual-channel model's transition is
+    lagged-only (``instantaneous=False``), so ``slp_lag=1`` makes the GT edge
+    representable by the model class. Set via ``savarParams.temp_slp_lag``.
 
     Args
     ----
@@ -253,6 +259,7 @@ def compute_temp_latents(
     links : dict          from ``build_temp_links``.
     noise_std : float     Gaussian noise std on z_T innovation.
     rng : np.random.Generator
+    slp_lag : int         lag of the z_W parent (0 = same timestep, 1 = previous).
 
     Returns
     -------
@@ -267,7 +274,7 @@ def compute_temp_latents(
     T = z_slp.shape[1]
     z_t = np.zeros((n_temp, T))
 
-    # Initial condition: small random, driven purely by SLP + forcing at t=0
+    # Initial condition: driven purely by SLP (at its earliest valid lag) + forcing at t=0
     z_t[:, 0] = L_TW @ z_slp[:, 0] + rng.normal(scale=noise_std, size=n_temp)
     if co2_trajectory is not None and L_TF_co2.shape[1] > 0:
         z_t[:, 0] = z_t[:, 0] + L_TF_co2 @ co2_trajectory[:, 0]
@@ -276,7 +283,7 @@ def compute_temp_latents(
 
     for t in range(1, T):
         ar_term = L_TT @ z_t[:, t - 1]
-        slp_term = L_TW @ z_slp[:, t]
+        slp_term = L_TW @ z_slp[:, max(t - slp_lag, 0)]
         forcing_term = np.zeros(n_temp)
         if co2_trajectory is not None and L_TF_co2.shape[1] > 0:
             forcing_term = forcing_term + L_TF_co2 @ co2_trajectory[:, t]
@@ -332,6 +339,7 @@ def generate_temperature(
     latent_noise_std: float = DEFAULT_LATENT_NOISE_STD,
     obs_noise_scale: float = DEFAULT_OBS_NOISE_SCALE,
     target_snr: float = DEFAULT_TEMP_TARGET_SNR,
+    slp_lag: int = 0,
 ) -> dict:
     """
     Build temperature modes/links, compute z_T, decode Temp field, save artefacts.
@@ -403,6 +411,7 @@ def generate_temperature(
         links=links,
         noise_std=latent_noise_std,
         rng=rng,
+        slp_lag=slp_lag,
     )
 
     # --- Rescale W_T so the decoded signal hits target_snr vs the obs noise ---

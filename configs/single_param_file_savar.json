@@ -1,37 +1,45 @@
-{ 
+{
     "exp_params": {
         "exp_path": "/hkfs/work/workspace_haic/scratch/qa4548-climatem/results",
         "_target_": "emulator.src.datamodules.climate_datamodule.ClimateDataModule",
         "latent": true,
         "d_z": 9,
         "d_x": 400,
-        "lon": 20, 
-        "lat": 20,    
+        "lon": 20,
+        "lat": 20,
         "tau": 5,
         "future_timesteps": 1,
         "random_seed": 10,
         "gpu": true,
-        "num_workers":  0,
+        "num_workers": 0,
         "pin_memory": false,
         "verbose": true
     },
     "data_params": {
-        "data_dir": "/hkfs/work/workspace_haic/scratch/qa4548-climatem/SAVAR_DATA_TEST", 
-        "climateset_data": "$HOME/projects/climatem/data/icml_processed_data/picontrol/24_ni", 
+        "data_dir": "/hkfs/work/workspace_haic/scratch/qa4548-climatem/SAVAR_DATA_TEST",
+        "climateset_data": "$HOME/projects/climatem/data/icml_processed_data/picontrol/24_ni",
         "reload_climate_set_data": false,
         "icosahedral_coordinates_path": "$HOME/projects/climatem/mappings/vertex_lonlat_mapping.npy",
-        "in_var_ids": ["savar"],
-        "out_var_ids": ["savar"],
+        "in_var_ids": [
+            "savar"
+        ],
+        "out_var_ids": [
+            "savar"
+        ],
         "num_levels": 1,
         "temp_res": "mon",
-        "train_historical_years": "1894-2000", 
+        "train_historical_years": "1894-2000",
         "test_years": "1100-1150",
-        "train_years": "1600-2100",    
-        "train_scenarios": ["piControl"],
-        "test_scenarios": ["piControl"],
-        "train_models":  "NorESM2-LM",
-        "num_ensembles": 2,    
-        "seq_to_seq": true, 
+        "train_years": "1600-2100",
+        "train_scenarios": [
+            "piControl"
+        ],
+        "test_scenarios": [
+            "piControl"
+        ],
+        "train_models": "NorESM2-LM",
+        "num_ensembles": 2,
+        "seq_to_seq": true,
         "data_format": "numpy",
         "forcing_conditioning": "raw",
         "ishdf5": false,
@@ -42,20 +50,25 @@
         "channels_last": false,
         "load_train_into_mem": true,
         "load_test_into_mem": true,
-        "num_months_aggregated": [1],
+        "num_months_aggregated": [
+            1
+        ],
         "train_val_interval_length": 40
-        }, 
+    },
     "gt_params": {
         "no_gt": true,
         "debug_gt_z": false,
         "debug_gt_w": false,
         "debug_gt_graph": false
-    },    
+    },
     "train_params": {
         "ratio_train": 0.9,
         "lr": 0.001,
-        "lr_scheduler_epochs": [10000, 20000],
-        "lr_scheduler_gamma": 1,    
+        "lr_scheduler_epochs": [
+            10000,
+            20000
+        ],
+        "lr_scheduler_gamma": 1,
         "max_iteration": 15000,
         "patience": 5000,
         "patience_post_thresh": 50,
@@ -88,48 +101,39 @@
         "forcing_arch": "transitioned",
         "n_precip_latents": 4,
         "n_temp_latents": 3,
-        "dual_channel_encoder": false
+        "dual_channel_encoder": true
     },
     "optim_params": {
         "optimizer": "rmsprop",
-        
         "use_sparsity_constraint": true,
         "binarize_transition": true,
         "crps_coeff": 1,
         "spectral_coeff": 0,
         "temporal_spectral_coeff": 0,
         "coeff_kl": 1,
-
         "loss_decay_future_timesteps": 1,
-
         "fraction_highest_wavenumbers": 0.5,
         "fraction_lowest_wavenumbers": null,
-
         "scheduler_spectra": null,
-
         "reg_coeff": 0.12801,
         "reg_coeff_connect": 0,
-
         "schedule_reg": 0,
         "schedule_ortho": 5000,
         "schedule_sparsity": 5000,
-
         "ortho_mu_init": 100000.0,
         "ortho_mu_mult_factor": 1.2,
         "ortho_omega_gamma": 0.01,
         "ortho_omega_mu": 0.9,
         "ortho_h_threshold": 0.01,
         "ortho_min_iter_convergence": 1000,
-
         "sparsity_mu_init": 0.0001,
         "sparsity_mu_mult_factor": 1.02,
         "sparsity_omega_gamma": 0.01,
         "sparsity_omega_mu": 0.95,
-        "sparsity_h_threshold": 5e-3,
+        "sparsity_h_threshold": 0.005,
         "sparsity_min_iter_convergence": 1000,
         "sparsity_upper_threshold": 0.05,
         "sparsity_forcing_weight": 0.1,
-
         "acyclic_mu_init": 1,
         "acyclic_mu_mult_factor": 2,
         "acyclic_omega_gamma": 0.01,
@@ -138,7 +142,6 @@
         "acyclic_min_iter_convergence": 1000,
         "mu_acyclic_init": null,
         "h_acyclic_threshold": null,
-
         "forcing_co2_coeff": 10.0,
         "forcing_aerosol_coeff": 10.0,
         "forcing_latent_supervision_coeff": 10.0,
@@ -171,7 +174,9 @@
         "f_time_2": 7500,
         "ramp_type": "sinusoidal",
         "linearity": "linear",
-        "poly_degrees": [2],
+        "poly_degrees": [
+            2
+        ],
         "aerosol_scale": 0.15,
         "aerosol_spatial_contrast": 1.5,
         "aerosol_ramp_up_time": 2500,
@@ -186,7 +191,10 @@
         "n_extra_climate_latents": 0,
         "enable_temp": true,
         "n_temp_latents": 3,
-        "temp_ar_diag_range": [0.5, 0.8],
+        "temp_ar_diag_range": [
+            0.5,
+            0.8
+        ],
         "temp_slp_effect_strength": 0.4,
         "temp_co2_effect_strength": 0.5,
         "temp_aerosol_effect_strength": 0.3,
@@ -195,7 +203,8 @@
         "enable_slow_dynamics": false,
         "slow_drift_correlation_time": 2000,
         "slow_drift_amplitude": 0.15,
-        "slow_variance_amplitude": 0.3
+        "slow_variance_amplitude": 0.3,
+        "temp_slp_lag": 1
     },
     "rollout_params": {
         "final_30_years_of_ssps": false,

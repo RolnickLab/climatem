@@ -525,6 +525,7 @@ def generate_save_savar_data(  # noqa: C901
     # All flags default off — backward-compatible with existing configs.
     enable_temp=False,
     n_temp_latents=3,
+    temp_slp_lag=0,
     temp_ar_diag_range=(0.5, 0.8),
     temp_slp_effect_strength=0.4,
     temp_co2_effect_strength=0.5,
@@ -988,6 +989,7 @@ def generate_save_savar_data(  # noqa: C901
             co2_effect_strength=temp_co2_effect_strength,
             aerosol_effect_strength=temp_aerosol_effect_strength,
             gamma_shape_kernel_scale=gamma_shape_kernel_scale,
+            slp_lag=temp_slp_lag,
         )
         # Load back z_T and W_k_gt so precip can use the Gamma likelihood.
         z_t_for_precip = np.load(temp_paths["temp_latent"])

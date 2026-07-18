@@ -99,6 +99,8 @@ class SavarDataset(torch.utils.data.Dataset):
         # All flags default off — old configs behave identically. See docs/MULTIVAR_V2_GUIDE.md.
         enable_temp: bool = False,
         n_temp_latents: int = 3,
+        temp_slp_lag: int = 0,
+        dual_channel: bool = False,  # stack Temp as encoder variable 2 (goal architecture)
         temp_ar_diag_range: tuple = (0.5, 0.8),
         temp_slp_effect_strength: float = 0.4,
         temp_co2_effect_strength: float = 0.5,
@@ -130,6 +132,8 @@ class SavarDataset(torch.utils.data.Dataset):
         # v2 topology changes need a fresh cache too.
         if enable_temp:
             self.savar_name = f"{self.savar_name}_temp{n_temp_latents}"
+            if temp_slp_lag != 0:
+                self.savar_name = f"{self.savar_name}_lag{temp_slp_lag}"
         if enable_slow_dynamics:
             self.savar_name = f"{self.savar_name}_slow{slow_drift_correlation_time}"
 
@@ -195,6 +199,10 @@ class SavarDataset(torch.utils.data.Dataset):
         # Multi-variable SAVAR v2 — Temperature intermediate + Gamma precip + slow dynamics
         self.enable_temp = enable_temp
         self.n_temp_latents_gt = n_temp_latents
+        self.temp_slp_lag = temp_slp_lag
+        self.dual_channel = dual_channel
+        self.temp_norm_mean = None
+        self.temp_norm_std = None
         self.temp_ar_diag_range = temp_ar_diag_range
         self.temp_slp_effect_strength = temp_slp_effect_strength
         self.temp_co2_effect_strength = temp_co2_effect_strength
@@ -558,6 +566,7 @@ class SavarDataset(torch.utils.data.Dataset):
                 # v2 additions
                 enable_temp=self.enable_temp,
                 n_temp_latents=self.n_temp_latents_gt,
+                temp_slp_lag=self.temp_slp_lag,
                 temp_ar_diag_range=self.temp_ar_diag_range,
                 temp_slp_effect_strength=self.temp_slp_effect_strength,
                 temp_co2_effect_strength=self.temp_co2_effect_strength,
@@ -704,6 +713,65 @@ class SavarDataset(torch.utils.data.Dataset):
                     "[TEMP] enable_temp=True but temp.npy or temp_mode_weights.npy missing; "
                     "Temp head will not receive ground truth."
                 )
+
+    def _build_joint_gt_adj(self, gt_adj_slp: np.ndarray, tau: int) -> np.ndarray:
+        """
+        Extend the SLP-only GT adjacency to the joint dual-channel graph.
+
+        gt_adj_slp is the LAG-REVERSED (tau, B, B) binary SLP adjacency from
+        ``extract_adjacency_matrix(...)[::-1]``. The joint graph is (tau, 2B, 2B)
+        with variable-0 latents first, variable-1 (Temp) latents second:
+
+          * [0:B, 0:B]     — SLP graph, copied as-is (all lags)
+          * [B:, B:]       — L_TT at lag 1 (Temp AR self-links)
+          * [B:, 0:B]      — L_TW at lag ``temp_slp_lag`` (SLP → Temp)
+
+        Edges are binarised with the same |coef| > 0.01 rule as
+        ``extract_adjacency_matrix``. A lag-0 SLP→Temp coupling cannot be
+        represented in the lagged-only graph and is skipped with a warning
+        (regenerate with ``temp_slp_lag >= 1`` for dual-channel runs).
+        """
+        B = gt_adj_slp.shape[1]
+        joint = np.zeros((tau, 2 * B, 2 * B))
+        joint[:, :B, :B] = gt_adj_slp
+
+        links = self.gt_temp_link_coeffs
+        n_temp = links["L_TT"].shape[0]
+
+        def _lag_index(lag: int) -> int:
+            # extract_adjacency stores lag L at pre-reversal index L-1; gt_adj is
+            # reversed, so lag L sits at post-reversal index tau - L.
+            return tau - lag
+
+        # L_TT — Temp AR self-links at lag 1
+        idx_ar = _lag_index(1)
+        for i in range(n_temp):
+            for j in range(n_temp):
+                if abs(links["L_TT"][i, j]) > 0.01:
+                    joint[idx_ar, B + i, B + j] = 1
+
+        # L_TW — SLP → Temp at lag temp_slp_lag
+        if self.temp_slp_lag >= 1:
+            idx_tw = _lag_index(self.temp_slp_lag)
+            for i in range(n_temp):
+                for j in range(min(links["L_TW"].shape[1], B)):
+                    if abs(links["L_TW"][i, j]) > 0.01:
+                        joint[idx_tw, B + i, j] = 1
+        else:
+            logger.warning(
+                "[DUAL] temp_slp_lag=0: the lag-0 SLP→Temp GT edge is not representable "
+                "in the lagged-only joint adjacency — L_TW omitted from gt_adj. "
+                "Regenerate data with temp_slp_lag>=1 for dual-channel evaluation."
+            )
+
+        logger.info(
+            "[DUAL] joint gt_adj built: %s (SLP edges=%d, L_TT edges=%d, L_TW edges=%d)",
+            joint.shape,
+            int(gt_adj_slp.sum()),
+            int((np.abs(links["L_TT"]) > 0.01).sum()),
+            int((np.abs(links["L_TW"]) > 0.01).sum()) if self.temp_slp_lag >= 1 else 0,
+        )
+        return joint
 
     def _reshape_data(self, data):
         """Reshape data to proper dimensions."""
@@ -1022,6 +1090,13 @@ class SavarDataset(torch.utils.data.Dataset):
         data = self._load_or_generate_savar_data(tau)
         self._load_forcing_files()
 
+        # Dual-channel: extend the GT adjacency to the joint (tau, 2*B, 2*B) graph,
+        # B = n_per_col^2 latents per variable. Var-0 block = SLP graph (as before);
+        # var-1 block gets L_TT at lag 1 and L_TW at lag temp_slp_lag. GT temp has
+        # n_temp_latents (< B) modes — the spare model latents stay all-zero rows/cols.
+        if self.dual_channel and self.gt_adj is not None and self.gt_temp_link_coeffs is not None:
+            self.gt_adj = self._build_joint_gt_adj(self.gt_adj, tau)
+
         data = data.astype("float32")
         if self.global_normalization:
             data = (data - data.mean()) / data.std()
@@ -1036,7 +1111,23 @@ class SavarDataset(torch.utils.data.Dataset):
             )
 
         logger.debug(f"data is {data.dtype}")
-        data = self._reshape_data(data)
+
+        # Dual-channel (goal architecture): stack Temp as variable 2. Each variable
+        # is normalised by ITS OWN global mean/std (per-variable, matching the CMIP
+        # convention) so the shared encoder sees comparable scales. Downstream
+        # sequence generation is shape-generic over the variable axis.
+        if self.dual_channel and self.temp_field is not None:
+            time_steps = self.temp_field.shape[1]
+            temp_2d = self.temp_field.T.reshape(time_steps, self.lat, self.lon).astype("float32")
+            if self.global_normalization:
+                self.temp_norm_mean = float(temp_2d.mean())
+                self.temp_norm_std = float(temp_2d.std())
+                temp_2d = (temp_2d - self.temp_norm_mean) / self.temp_norm_std
+            # (1, time, 2, lon, lat): var 0 = SLP, var 1 = Temp
+            data = np.stack([data, temp_2d], axis=1).reshape(1, data.shape[0], 2, self.lon, self.lat)
+            logger.info("[DUAL] stacked Temp as variable 2: data shape %s", data.shape)
+        else:
+            data = self._reshape_data(data)
 
         if isinstance(num_months_aggregated, (int, np.integer)) and num_months_aggregated > 1:
             return self._process_aggregated_data(data, tau, future_timesteps, mode, ratio_train, interval_length)

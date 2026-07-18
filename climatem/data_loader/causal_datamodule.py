@@ -208,6 +208,8 @@ class CausalClimateDataModule(ClimateDataModule):
                     # v2: read via getattr so older hparam bundles without these keys still work
                     enable_temp=getattr(self.hparams, "enable_temp", False),
                     n_temp_latents=getattr(self.hparams, "n_temp_latents", 3),
+                    temp_slp_lag=getattr(self.hparams, "temp_slp_lag", 0),
+                    dual_channel=getattr(self.hparams, "dual_channel_encoder", False),
                     temp_ar_diag_range=getattr(self.hparams, "temp_ar_diag_range", (0.5, 0.8)),
                     temp_slp_effect_strength=getattr(self.hparams, "temp_slp_effect_strength", 0.4),
                     temp_co2_effect_strength=getattr(self.hparams, "temp_co2_effect_strength", 0.5),
@@ -314,7 +316,10 @@ class CausalClimateDataModule(ClimateDataModule):
 
             train_x, train_y = train
             train_x = train_x.reshape((train_x.shape[0], train_x.shape[1], train_x.shape[2], -1))
-            train_y = train_y.reshape((train_y.shape[0], train_y.shape[1], train_y.shape[2], -1))
+            # y must keep the variable axis separate from the spatial one — for d>1
+            # the old (s0, s1, s2, -1) reshape merged (d, lat, lon) into one flat
+            # axis, silently corrupting the target. This form is identical for d=1.
+            train_y = train_y.reshape((train_y.shape[0], -1, train_x.shape[2], train_x.shape[3]))
 
             # Get forcing data if available (only for SAVAR with dual exogenous forcings)
             # For other datasets, getattr returns None and CausalDataset falls back to tuple mode
@@ -382,7 +387,7 @@ class CausalClimateDataModule(ClimateDataModule):
             if val is not None:
                 val_x, val_y = val
                 val_x = val_x.reshape((val_x.shape[0], val_x.shape[1], val_x.shape[2], -1))
-                val_y = val_y.reshape((val_y.shape[0], val_y.shape[1], val_y.shape[2], -1))
+                val_y = val_y.reshape((val_y.shape[0], -1, val_x.shape[2], val_x.shape[3]))
                 self._data_val = CausalDataset(
                     val_x,
                     val_y,
