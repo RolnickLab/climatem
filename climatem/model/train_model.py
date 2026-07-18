@@ -265,7 +265,7 @@ class TrainingLatent:
                 # (d*d_z)^2 adjacency both scale with d — keep h magnitudes comparable
                 # to the d=1 case so ALM thresholds don't need retuning.
                 n_climate = getattr(model, "n_climate_latents", self.d_z)
-                self.ortho_normalization = self.d_x * n_climate * model.d
+                self.ortho_normalization = self.d_x * n_climate  # per-block scale, matches d=1 tuning
                 if self.instantaneous:
                     self.sparsity_normalization = (self.tau + 1) * (model.d * self.d_z) ** 2
                 else:
@@ -297,7 +297,7 @@ class TrainingLatent:
             self.optim_params.ortho_omega_mu,
             self.optim_params.ortho_h_threshold,
             self.optim_params.ortho_min_iter_convergence,
-            dim_gamma=(n_climate, n_climate),  # Only climate latents
+            dim_gamma=(self.model.d * n_climate, n_climate),  # per-variable blocks stacked (d=1: unchanged)
             valid_freq=self.train_params.valid_freq,
         )
 
@@ -1746,12 +1746,15 @@ class TrainingLatent:
             k = n_climate
 
             # d > 1 (dual-channel): orthogonalise each variable's decoder block
-            # independently and SUM the violations — same (k, k) shape as d=1,
-            # so ALM gamma bookkeeping is unchanged.
-            constraint = torch.zeros(k, k, device=w.device)
-            for i in range(w_climate.shape[0]):
-                constraint = constraint + (w_climate[i].T @ w_climate[i] - torch.eye(k, device=w.device))
-            h = constraint / self.ortho_normalization
+            # INDEPENDENTLY by stacking the per-variable violations to (d*k, k).
+            # Summing them instead (first attempt) lets the variables compensate:
+            # sum_i (W_i^T W_i) = d*I is satisfiable with var-0 owning some columns
+            # and var-1 the others, which zeroes decoder columns and — under the
+            # nonneg relu — kills them permanently (observed: SLP lost 2 of 4
+            # modes on the first dual run). Stacking removes that channel.
+            # d=1 is byte-identical to the original single-block constraint.
+            blocks = [w_climate[i].T @ w_climate[i] - torch.eye(k, device=w.device) for i in range(w_climate.shape[0])]
+            h = torch.cat(blocks, dim=0) / self.ortho_normalization
         else:
             h = torch.as_tensor([0.0])
 
