@@ -69,7 +69,7 @@
             20000
         ],
         "lr_scheduler_gamma": 1,
-        "max_iteration": 25000,
+        "max_iteration": 15000,
         "patience": 5000,
         "patience_post_thresh": 50,
         "valid_freq": 5

@@ -640,6 +640,60 @@ All 9 plot functions were verified against a mock learner + model on CPU
 
 ## 13. Empirical findings so far (July 2026)
 
+### 13.0 Dual-channel results — run 4 (2026-07-19)
+
+First fully honest dual-channel run: Temp modes offset off the SLP grid, sparse
+`L_TT`, and **no GT initialisation of any learnable parameter**.
+
+**Representation — solved** (converged by iteration 5000):
+
+| check | result |
+|---|---|
+| SLP mode recovery | **4/4 at sigma-ratio 1.00** |
+| SLP decoder columns | own SLP modes at cos = 1.00, cross-variable leakage 0.01-0.04 |
+| Temp decoder columns | own the 3 Temp modes at cos 0.98-1.00, + 1 spare (norm 0.027) |
+
+**Causal graph** (permutation-aligned — raw unaligned numbers are meaningless,
+the learned latent order is not the GT order):
+
+| block | GT | learned | P | R |
+|---|---|---|---|---|
+| SLP -> SLP | 10 | 9 | 1.00 | 0.90 |
+| **SLP -> Temp (`L_TW`)** | 7 | 8 | **0.88** | **1.00** |
+| Temp -> Temp (`L_TT`) | 4 | 12 | 0.25 | 0.75 |
+| Temp -> SLP (anti-causal) | **0** | **17** | 0.00 | — |
+| overall | 21 | 46 | 0.41 | 0.90 |
+
+`SLP -> Temp` is the capability the dual-channel architecture exists to provide,
+and it works: every GT edge found, one false positive. `L_TT` recovers all 3 AR
+self-loops but misses the single real off-diagonal edge (coef 0.263).
+
+### 13.1 The over-connection was a mis-specified budget, not a model failure
+
+The model learned 46 edges against a 21-edge ground truth, 17 of them in the
+anti-causal block. Cause:
+
+`scripts/main_picabu.py` **overrides** `optim_params.sparsity_upper_threshold`
+by difficulty (the JSON value is ignored for SAVAR runs). For `med_hard` it was
+`3 / (d_z * tau)` — "allow ~3N edges out of N^2*tau possible", correct for d=1.
+The dual-channel work moved `sparsity_normalization` to `(d*d_z)^2 * tau` but
+left the formula on per-variable `d_z`, so for d=2 the budget came out **2x too
+large**: threshold 0.15 -> **48 allowed edges**. The model filled it (46) and
+the ALM correctly reported the constraint SATISFIED (0.1437 < 0.15) — no pruning
+pressure was ever applied.
+
+Ruled out first: thresholding is *not* the cause. The mask is already saturated
+before binarisation (median 0.000, zero entries in 0.1-0.5), so the threshold
+step changes the L1 norm by 1.00x.
+
+Fixed: the formula now uses `n_latents_total = d_z * (2 if dual_channel else 1)`.
+d=2 budget 48 -> **24 edges** (GT 21); d=1 unchanged at 12. The next run is the
+first in which the anti-causal edges face real pruning pressure — a genuine test
+of whether the sparsity constraint alone can enforce causal asymmetry.
+
+### 13.2 Earlier findings
+
+
 - **Generation validates quantitatively.** Pixel-by-pixel correlation between
   the designed Gamma shape `k(x)` and the empirical `1/CV²` of generated precip
   is **r = +0.80** (400 pixels). Per-pixel histograms follow the designed
