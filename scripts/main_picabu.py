@@ -613,21 +613,28 @@ if __name__ == "__main__":
                 experiment_params.d_z = n_climate_latents
             if not savar_params.is_forced:
                 model_params.use_exogenous = False
+            # Sparsity budget: threshold is a FRACTION of the (N^2 * tau) possible
+            # links, where N is the TOTAL latent count. The constraint normalises
+            # by (d*d_z)^2 * tau, so N must be d*d_z — using per-variable d_z here
+            # doubles the edge budget for a dual-channel (d=2) run: measured 0.15
+            # -> 48 allowed edges against a 21-edge ground truth, and the model
+            # duly filled it with 46 (mostly spurious anti-causal edges).
+            n_latents_total = experiment_params.d_z * (2 if model_params.dual_channel_encoder else 1)
             if savar_params.difficulty == "easy":
                 optim_params.sparsity_upper_threshold = 1 / (
-                    experiment_params.d_z * experiment_params.tau
+                    n_latents_total * experiment_params.tau
                 )  # expected N out of N^2*tau total links
             if savar_params.difficulty == "med_easy":
                 optim_params.sparsity_upper_threshold = 2 / (
-                    experiment_params.d_z * experiment_params.tau
+                    n_latents_total * experiment_params.tau
                 )  # expected 2N out of N^2*tau total links
             if savar_params.difficulty == "med_hard":
                 optim_params.sparsity_upper_threshold = 3 / (
-                    experiment_params.d_z * experiment_params.tau
+                    n_latents_total * experiment_params.tau
                 )  # expected 3N out of N^2*tau total links
             if savar_params.difficulty == "hard":
-                optim_params.sparsity_upper_threshold = (experiment_params.d_z + 1) / (
-                    2 * experiment_params.d_z * experiment_params.tau
+                optim_params.sparsity_upper_threshold = (n_latents_total + 1) / (
+                    2 * n_latents_total * experiment_params.tau
                 )  # expected N((N+1)/2) out of N^2*tau total links (N + N*(N-1)/2)
 
     else:
