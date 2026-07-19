@@ -50,6 +50,11 @@ DEFAULT_TEMP_TARGET_SNR = 3.0
 # Spatial displacement of Temp modes off the SLP mode grid, as a fraction of
 # comp_size. 0.0 reproduces the original (degenerate) co-located layout.
 DEFAULT_TEMP_MODE_OFFSET_FRAC = 0.5
+# Off-diagonal L_TT structure: an edge exists with this probability, and when it
+# does its magnitude is drawn from this range (comparable to the SLP link scale).
+# Absent edges are EXACTLY zero so the GT adjacency is unambiguous.
+DEFAULT_TEMP_OFF_DIAG_PROB = 0.25
+DEFAULT_TEMP_OFF_DIAG_RANGE = (0.15, 0.30)
 
 
 # --- Geometry helpers -------------------------------------------------------
@@ -150,6 +155,8 @@ def build_temp_links(
     rng: np.random.Generator,
     kernel_sigma: float = DEFAULT_KERNEL_SIGMA_SLP_TO_TEMP,
     link_threshold: float = DEFAULT_LINK_THRESHOLD,
+    off_diag_prob: float = DEFAULT_TEMP_OFF_DIAG_PROB,
+    off_diag_range: Tuple[float, float] = DEFAULT_TEMP_OFF_DIAG_RANGE,
 ) -> dict:
     """
     Build the four link matrices for z_T dynamics.
@@ -169,15 +176,21 @@ def build_temp_links(
     n_temp = temp_centres.shape[0]
     n_slp = slp_centres.shape[0]
 
-    # AR self-links: strong diagonal in ar_diag_range, weak off-diagonal
+    # AR self-links: strong diagonal in ar_diag_range, SPARSE off-diagonal.
+    # The off-diagonal must be a genuine causal structure — an edge is either
+    # present with a detectable magnitude or exactly absent. Dense small Gaussian
+    # noise (the previous behaviour, ~0.01-0.05 against a 0.6-0.8 diagonal) makes
+    # the GT adjacency ill-defined: extract_adjacency_matrix binarises at
+    # |coef| > 0.01, so that fog was labelled as 6/6 "GT edges" no method could
+    # detect, corrupting the recall metric. Magnitudes here match the SLP link
+    # scale (~0.2-0.4) so a present edge is genuinely findable.
     diag_low, diag_high = ar_diag_range
     diag = rng.uniform(diag_low, diag_high, size=n_temp)
     L_TT = np.diag(diag)
-    # Small off-diagonal interactions (~10% of diagonal magnitude)
-    off_scale = 0.1 * diag.mean()
-    off = rng.normal(scale=off_scale, size=(n_temp, n_temp))
-    np.fill_diagonal(off, 0.0)
-    L_TT = L_TT + off
+    for i in range(n_temp):
+        for j in range(n_temp):
+            if i != j and rng.random() < off_diag_prob:
+                L_TT[i, j] = rng.uniform(*off_diag_range) * rng.choice([-1.0, 1.0])
 
     # SLP → Temp: kernel-decayed by mode-centre distance
     L_TW = np.zeros((n_temp, n_slp))
