@@ -1666,9 +1666,21 @@ class SavarPlotter(Plotter):
                 resized[:, :min_d, :min_d] = mat2_aligned[:, :min_d, :min_d]
                 mat2_aligned = resized
 
+        # Dual-channel: record the per-variable latent-block layout so the
+        # renderer can colour/label edges by which variable they belong to.
+        inner_m = getattr(learner, "model", None)
+        inner_m = getattr(inner_m, "module", inner_m)
+        if inner_m is not None and getattr(inner_m, "dual_channel", False):
+            self._var_blocks = {"n_vars": inner_m.d, "d_z": inner_m.d_z, "names": ["SLP", "Temp"]}
+        else:
+            self._var_blocks = None
+
         # Create figure and plot
         fig = plt.figure(constrained_layout=True)
-        fig.suptitle("Adjacency matrices: learned vs ground-truth")
+        title = "Adjacency matrices: learned vs ground-truth"
+        if self._var_blocks:
+            title += "   |   rows = target, cols = source   (W* = SLP latents, T* = Temp latents)"
+        fig.suptitle(title)
 
         if tau == 1:
             self._plot_adjacency_single_time(fig, mat1_to_plot, mat2_aligned, effective_no_gt, forcing_indices)
@@ -1682,6 +1694,130 @@ class SavarPlotter(Plotter):
 
         plt.savefig(path / fname, format="png")
         plt.close()
+
+    # --- Dual-channel adjacency rendering -----------------------------------
+    # Edge colour encodes the (source variable -> target variable) block, so it
+    # is immediately visible which edges are within-variable dynamics, which are
+    # the causal cross-variable link, and which are anti-causal (GT-empty).
+    VAR_BLOCK_COLOURS = {
+        ("SLP", "SLP"): (0.16, 0.47, 0.84),  # blue   — SLP AR dynamics
+        ("SLP", "Temp"): (0.08, 0.54, 0.38),  # green  — SLP -> Temp (the causal link)
+        ("Temp", "Temp"): (0.73, 0.49, 0.00),  # amber  — Temp AR self-links
+        ("Temp", "SLP"): (0.85, 0.20, 0.20),  # red    — anti-causal, GT is empty
+    }
+
+    def _block_of(self, idx, d_z, names):
+        """Return the variable name owning latent index ``idx``."""
+        return names[min(idx // d_z, len(names) - 1)]
+
+    def _create_block_colored_adjacency(self, mat, d_z, names):
+        """
+        RGB image of a joint adjacency, each cell tinted by its variable block.
+
+        White = no edge; saturation scales with edge strength, so a strong anti-causal edge is a vivid red and a weak
+        one is a pale red.
+        """
+        n = mat.shape[0]
+        rgb = np.ones((n, mat.shape[1], 3))
+        for r in range(n):
+            tgt = self._block_of(r, d_z, names)
+            for c in range(mat.shape[1]):
+                srcv = self._block_of(c, d_z, names)
+                strength = float(np.clip(abs(mat[r, c]), 0.0, 1.0))
+                if strength <= 1e-3:
+                    continue
+                base = np.array(self.VAR_BLOCK_COLOURS[(srcv, tgt)])
+                rgb[r, c] = 1.0 - strength * (1.0 - base)
+        return rgb
+
+    def _annotate_var_blocks(self, ax, d_z, names, show_y):
+        """Tick labels (W0.., T0..) coloured by variable + block divider lines."""
+        n_total = d_z * len(names)
+        prefixes = {"SLP": "W", "Temp": "T"}
+        labels, colours = [], []
+        for i in range(n_total):
+            v = self._block_of(i, d_z, names)
+            labels.append(f"{prefixes.get(v, v[0])}{i % d_z}")
+            colours.append(self.VAR_BLOCK_COLOURS[(v, v)])
+        ax.set_xticks(range(n_total))
+        ax.set_xticklabels(labels, fontsize=6, rotation=0)
+        for tick, col in zip(ax.get_xticklabels(), colours):
+            tick.set_color(col)
+            tick.set_fontweight("bold")
+        if show_y:
+            ax.set_yticks(range(n_total))
+            ax.set_yticklabels(labels, fontsize=6)
+            for tick, col in zip(ax.get_yticklabels(), colours):
+                tick.set_color(col)
+                tick.set_fontweight("bold")
+        else:
+            ax.set_yticks([])
+        # Thick dividers between variable blocks
+        for b in range(1, len(names)):
+            ax.axvline(x=b * d_z - 0.5, color="black", linewidth=1.6)
+            ax.axhline(y=b * d_z - 0.5, color="black", linewidth=1.6)
+
+    def _plot_adjacency_through_time(self, fig, mat1, mat2_aligned, effective_no_gt, tau, forcing_indices=None):
+        """Variable-block-aware adjacency rendering (falls back to the base class)."""
+        blocks = getattr(self, "_var_blocks", None)
+        if not blocks:
+            return super()._plot_adjacency_through_time(fig, mat1, mat2_aligned, effective_no_gt, tau, forcing_indices)
+
+        d_z, names = blocks["d_z"], blocks["names"]
+        subfig_names = ["Learned", "Ground truth", "Difference (learned − GT)"]
+        nrows = 1 if effective_no_gt else 3
+        subfigs = fig.subfigures(nrows=nrows, ncols=1)
+
+        for row in range(nrows):
+            subfig = subfigs if nrows == 1 else subfigs[row]
+            subfig.suptitle(subfig_names[row], fontsize=10)
+            axes = subfig.subplots(nrows=1, ncols=tau)
+            axes = np.atleast_1d(axes)
+            for i in range(tau):
+                ax = axes[i]
+                ax.set_title(f"t−{i+1}", fontsize=9)
+                mat_idx = tau - i - 1
+                if row == 0:
+                    ax.imshow(
+                        self._create_block_colored_adjacency(mat1[mat_idx], d_z, names),
+                        aspect="auto",
+                        interpolation="nearest",
+                    )
+                elif row == 1 and mat2_aligned is not None:
+                    ax.imshow(
+                        self._create_block_colored_adjacency(mat2_aligned[mat_idx], d_z, names),
+                        aspect="auto",
+                        interpolation="nearest",
+                    )
+                elif row == 2 and mat2_aligned is not None:
+                    n = min(mat1[mat_idx].shape[0], mat2_aligned[mat_idx].shape[0])
+                    ax.imshow(
+                        mat1[mat_idx][:n, :n] - mat2_aligned[mat_idx][:n, :n],
+                        aspect="auto",
+                        interpolation="nearest",
+                        vmin=-1,
+                        vmax=1,
+                        cmap="RdBu_r",
+                    )
+                self._annotate_var_blocks(ax, d_z, names, show_y=(i == 0))
+
+        legend_elements = [
+            Patch(
+                facecolor=self.VAR_BLOCK_COLOURS[("SLP", "SLP")], edgecolor="black", label="SLP → SLP  (AR dynamics)"
+            ),
+            Patch(
+                facecolor=self.VAR_BLOCK_COLOURS[("SLP", "Temp")], edgecolor="black", label="SLP → Temp  (causal link)"
+            ),
+            Patch(
+                facecolor=self.VAR_BLOCK_COLOURS[("Temp", "Temp")], edgecolor="black", label="Temp → Temp  (L_TT, AR)"
+            ),
+            Patch(
+                facecolor=self.VAR_BLOCK_COLOURS[("Temp", "SLP")],
+                edgecolor="black",
+                label="Temp → SLP  (anti-causal: GT empty)",
+            ),
+        ]
+        fig.legend(handles=legend_elements, loc="upper right", fontsize=7, framealpha=0.95)
 
     def plot_original_savar(self, data, lat, lon, path):
         """
