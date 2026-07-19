@@ -427,7 +427,7 @@ class LatentTSDCD(nn.Module):
         qz_mu  -- variational posterior mean for z (alias used in some contexts)
     """
 
-    def __init__(
+    def __init__(  # noqa: C901
         self,
         num_layers: int,
         num_hidden: int,
@@ -600,19 +600,29 @@ class LatentTSDCD(nn.Module):
             n_climate_latents = self.n_climate_latents
             # v2 auto-detection: if Temp is on AND we have a Gamma-shape projector,
             # tell PrecipHead the n_temp count + init W_k so it uses the Gamma path.
-            v2_gamma = n_temp_latents > 0 and gamma_shape_projector_init is not None
-            w_k_init_eff = gamma_shape_projector_init if v2_gamma else None
+            # v2 Gamma mode is a CONFIG decision (does a Temp variable exist to drive
+            # the shape channel?), NOT a function of whether a GT initialiser was
+            # supplied. Conflating the two silently disabled the whole Gamma path
+            # once GT init was removed for benchmark honesty: W_k was never created
+            # and forward fell back to the legacy Gaussian MSE path, training v2
+            # strictly-positive Gamma data against a zero-mean linear decoder.
+            # W_k falls back to random init inside PrecipHead when w_k_init is None.
+            v2_gamma = n_temp_latents > 0
+            w_k_init_eff = gamma_shape_projector_init
             n_temp_eff = n_temp_latents if v2_gamma else 0
             if v2_gamma and self.dual_channel:
                 # z_T now comes from the var-1 posterior slice, which has d_z latents
                 # (n_temp GT modes + spares). Pad W_k_gt with small-random columns for
                 # the spare latents so shapes line up.
                 n_temp_eff = self.n_climate_latents
-                if w_k_init_eff.shape[1] < n_temp_eff:
+                if w_k_init_eff is not None and w_k_init_eff.shape[1] < n_temp_eff:
                     pad = np.random.default_rng(0).normal(
                         scale=0.01, size=(w_k_init_eff.shape[0], n_temp_eff - w_k_init_eff.shape[1])
                     )
                     w_k_init_eff = np.concatenate([w_k_init_eff, pad], axis=1)
+            # Drop a GT initialiser whose width no longer matches rather than crash.
+            if w_k_init_eff is not None and w_k_init_eff.shape[1] != n_temp_eff:
+                w_k_init_eff = None
             self.precip_head = PrecipHead(
                 n_slp_latents=n_climate_latents,
                 n_precip_latents=n_precip_latents,
@@ -632,7 +642,17 @@ class LatentTSDCD(nn.Module):
 
         # v2 — optional TempHead (head-only mode ONLY). In dual-channel mode Temp is
         # reconstructed by the main decoder's var-1 block, so no head is needed.
-        if n_temp_latents > 0 and temp_w_init is not None and not self.dual_channel:
+        if n_temp_latents > 0 and not self.dual_channel:
+            # Same rule as PrecipHead: the head exists because the config says Temp
+            # exists, not because a GT initialiser happened to be available.
+            if temp_w_init is None:
+                lat_lon = int(round(self.d_x**0.5))
+                if lat_lon * lat_lon != self.d_x:
+                    lat_lon = self.d_x  # non-square grid: fold into one axis
+                    temp_w_init = np.random.default_rng(0).normal(scale=0.1, size=(n_temp_latents, 1, self.d_x))
+                else:
+                    temp_w_init = np.random.default_rng(0).normal(scale=0.1, size=(n_temp_latents, lat_lon, lat_lon))
+                temp_w_init = temp_w_init.astype("float32")
             self.temp_head = TempHead(
                 n_slp_latents=self.n_climate_latents,
                 n_temp_latents=n_temp_latents,
