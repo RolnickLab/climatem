@@ -47,6 +47,9 @@ DEFAULT_OBS_NOISE_SCALE = 0.10
 # std 0.10 — a 99.5%-noise field where the optimal model head is zero and
 # TempHead training provably collapses (oracle linear head explains 0.2%).
 DEFAULT_TEMP_TARGET_SNR = 3.0
+# Spatial displacement of Temp modes off the SLP mode grid, as a fraction of
+# comp_size. 0.0 reproduces the original (degenerate) co-located layout.
+DEFAULT_TEMP_MODE_OFFSET_FRAC = 0.5
 
 
 # --- Geometry helpers -------------------------------------------------------
@@ -92,6 +95,7 @@ def build_temp_modes(
     comp_size: int,
     n_per_col: int,
     rng: np.random.Generator,
+    mode_offset_frac: float = DEFAULT_TEMP_MODE_OFFSET_FRAC,
 ) -> np.ndarray:
     """
     Build W_T spatial templates for temperature modes.
@@ -119,6 +123,18 @@ def build_temp_modes(
         modes[t_idx, x_start : x_start + comp_size, y_start : y_start + comp_size] = create_random_mode(
             (comp_size, comp_size), random=True
         )
+
+    # Displace the Temp modes off the SLP mode grid. Without this the tiles
+    # coincide exactly and `create_random_mode` blobs are ~92-98% collinear with
+    # the SLP modes (measured), which makes the benchmark ILL-POSED: with a shared
+    # latent space no method can attribute variance to SLP vs Temp, and recovered
+    # mode amplitudes leak across variable blocks. A half-tile offset is also the
+    # physically sensible choice — thermal centres sit displaced from pressure
+    # centres rather than on top of them. Wraparound keeps the field periodic.
+    if mode_offset_frac:
+        shift_x = int(round(mode_offset_frac * comp_size))
+        shift_y = int(round(mode_offset_frac * comp_size))
+        modes = np.roll(modes, shift=(shift_x, shift_y), axis=(1, 2))
     return modes
 
 
@@ -340,6 +356,7 @@ def generate_temperature(
     obs_noise_scale: float = DEFAULT_OBS_NOISE_SCALE,
     target_snr: float = DEFAULT_TEMP_TARGET_SNR,
     slp_lag: int = 0,
+    mode_offset_frac: float = DEFAULT_TEMP_MODE_OFFSET_FRAC,
 ) -> dict:
     """
     Build temperature modes/links, compute z_T, decode Temp field, save artefacts.
@@ -372,7 +389,7 @@ def generate_temperature(
     )
 
     # --- Spatial templates for Temp obs ---
-    w_t = build_temp_modes(n_temp_modes, nx, ny, comp_size, n_per_col, rng)
+    w_t = build_temp_modes(n_temp_modes, nx, ny, comp_size, n_per_col, rng, mode_offset_frac=mode_offset_frac)
 
     # --- Mode centres for link building ---
     slp_centres = np.asarray([_grid_slot_centre(idx, n_per_col) for idx in range(n_per_col**2)])[:n_slp]

@@ -100,6 +100,7 @@ class SavarDataset(torch.utils.data.Dataset):
         enable_temp: bool = False,
         n_temp_latents: int = 3,
         temp_slp_lag: int = 0,
+        temp_mode_offset_frac: float = 0.5,
         dual_channel: bool = False,  # stack Temp as encoder variable 2 (goal architecture)
         temp_ar_diag_range: tuple = (0.5, 0.8),
         temp_slp_effect_strength: float = 0.4,
@@ -134,6 +135,8 @@ class SavarDataset(torch.utils.data.Dataset):
             self.savar_name = f"{self.savar_name}_temp{n_temp_latents}"
             if temp_slp_lag != 0:
                 self.savar_name = f"{self.savar_name}_lag{temp_slp_lag}"
+            if temp_mode_offset_frac:
+                self.savar_name = f"{self.savar_name}_off{temp_mode_offset_frac}"
         if enable_slow_dynamics:
             self.savar_name = f"{self.savar_name}_slow{slow_drift_correlation_time}"
 
@@ -200,6 +203,7 @@ class SavarDataset(torch.utils.data.Dataset):
         self.enable_temp = enable_temp
         self.n_temp_latents_gt = n_temp_latents
         self.temp_slp_lag = temp_slp_lag
+        self.temp_mode_offset_frac = temp_mode_offset_frac
         self.dual_channel = dual_channel
         self.temp_norm_mean = None
         self.temp_norm_std = None
@@ -567,6 +571,7 @@ class SavarDataset(torch.utils.data.Dataset):
                 enable_temp=self.enable_temp,
                 n_temp_latents=self.n_temp_latents_gt,
                 temp_slp_lag=self.temp_slp_lag,
+                temp_mode_offset_frac=self.temp_mode_offset_frac,
                 temp_ar_diag_range=self.temp_ar_diag_range,
                 temp_slp_effect_strength=self.temp_slp_effect_strength,
                 temp_co2_effect_strength=self.temp_co2_effect_strength,

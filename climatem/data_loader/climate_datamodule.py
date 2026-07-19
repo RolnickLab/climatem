@@ -114,6 +114,7 @@ class ClimateDataModule(LightningDataModule):
         enable_temp: bool = False,
         n_temp_latents: int = 3,
         temp_slp_lag: int = 0,
+        temp_mode_offset_frac: float = 0.5,
         dual_channel_encoder: bool = False,
         temp_ar_diag_range: tuple = (0.5, 0.8),
         temp_slp_effect_strength: float = 0.4,

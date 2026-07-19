@@ -440,7 +440,8 @@ class savarParams:
         # It modulates precip via the Gamma shape parameter k(x) = softplus(W_k_gt · z_T).
         enable_temp: bool = False,  # Generate a Temp field and z_T trajectory alongside SLP
         n_temp_latents: int = 3,  # Number of temperature latent modes
-        temp_slp_lag: int = 1,  # Lag of the SLP → Temp coupling. 1 (default) makes the edge representable by the model's lagged-only transition; 0 reproduces the original instantaneous design (head-only mode only)
+        temp_slp_lag: int = 1,
+        temp_mode_offset_frac: float = 0.5,  # Displace Temp modes off the SLP mode grid (fraction of comp_size). 0.0 = co-located = ill-posed benchmark (Temp/SLP modes 92-98% collinear); 0.5 = half-tile stagger  # Lag of the SLP → Temp coupling. 1 (default) makes the edge representable by the model's lagged-only transition; 0 reproduces the original instantaneous design (head-only mode only)
         temp_ar_diag_range: tuple = (0.5, 0.8),  # Diagonal (persistence) range for L_TT
         temp_slp_effect_strength: float = 0.4,  # Max magnitude for SLP → Temp coefficients (L_TW)
         temp_co2_effect_strength: float = 0.5,  # CO2 → Temp coefficient magnitude (positive)
@@ -503,6 +504,7 @@ class savarParams:
         self.enable_temp = enable_temp
         self.n_temp_latents = n_temp_latents
         self.temp_slp_lag = temp_slp_lag
+        self.temp_mode_offset_frac = temp_mode_offset_frac
         self.temp_ar_diag_range = temp_ar_diag_range
         self.temp_slp_effect_strength = temp_slp_effect_strength
         self.temp_co2_effect_strength = temp_co2_effect_strength

@@ -478,6 +478,26 @@ saved to the dataset directory for direct inspection.
 
 ---
 
+## 8b. Spatial identifiability of Temp vs SLP modes
+
+`build_temp_modes` draws Temp templates from the **same** `n_per_col x n_per_col`
+grid the SLP modes use. With `temp_mode_offset_frac = 0` the tiles coincide
+exactly and the blobs are **92-98% collinear** with SLP modes (measured on the
+`_temp3_lag1` dataset: SLP0-Temp1 0.97, SLP1-Temp0 0.92, SLP3-Temp2 0.98).
+
+That makes the benchmark **ill-posed for the dual-channel model**: SLP and Temp
+share a latent space, so variance along a shared spatial direction can be
+explained by either variable's block. Observed consequence — all four SLP
+*patterns* recovered at cos = 1.00, but *amplitudes* leaked across blocks
+(sigma-ratio 0.81 / 0.47 on the collinear pairs).
+
+Fix (`temp_mode_offset_frac = 0.5`, the default): Temp modes are rolled by half
+a tile, so thermal centres sit displaced from pressure centres — physically the
+realistic layout — and max |cos| drops to **0.12**. This makes the problem
+well-posed; it does NOT make it easier in the sense that matters (the causal
+edges, AR structure, and noise are untouched). Set to 0.0 to reproduce the
+degenerate layout for an ablation.
+
 ## 9. What is and isn't identifiable
 
 > **Benchmark philosophy (July 2026).** This dataset exists to measure PICABU
