@@ -600,7 +600,7 @@ class SavarPlotter(Plotter):
         plt.suptitle(title, fontsize=24)
         if filename_prefix:
             fname = f"{filename_prefix}_{fname}"
-        plt.savefig(path / fname, format="png")
+        plt.savefig(path / fname, format="png", bbox_inches="tight")
         plt.close()
 
     def plot_savar_feature_maps(
@@ -1677,10 +1677,7 @@ class SavarPlotter(Plotter):
 
         # Create figure and plot
         fig = plt.figure(constrained_layout=True)
-        title = "Adjacency matrices: learned vs ground-truth"
-        if self._var_blocks:
-            title += "   |   rows = target, cols = source   (W* = SLP latents, T* = Temp latents)"
-        fig.suptitle(title)
+        fig.suptitle("Adjacency matrices: learned vs ground-truth")
 
         if tau == 1:
             self._plot_adjacency_single_time(fig, mat1_to_plot, mat2_aligned, effective_no_gt, forcing_indices)
@@ -1817,7 +1814,18 @@ class SavarPlotter(Plotter):
                 label="Temp → SLP  (anti-causal: GT empty)",
             ),
         ]
-        fig.legend(handles=legend_elements, loc="upper right", fontsize=7, framealpha=0.95)
+        # Bottom-centre, horizontal: an upper-right legend collides with the
+        # suptitle and with the right-hand subplot titles.
+        fig.legend(
+            handles=legend_elements,
+            loc="lower center",
+            bbox_to_anchor=(0.5, -0.04),
+            ncol=4,
+            fontsize=7,
+            framealpha=0.95,
+            title="rows = target,  cols = source        W* = SLP latents,  T* = Temp latents",
+            title_fontsize=7,
+        )
 
     def plot_original_savar(self, data, lat, lon, path):
         """
