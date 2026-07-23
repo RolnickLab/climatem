@@ -101,6 +101,7 @@ class SavarDataset(torch.utils.data.Dataset):
         n_temp_latents: int = 3,
         temp_slp_lag: int = 0,
         temp_mode_offset_frac: float = 0.5,
+        precip_kernel_sigma: float = 0.18,
         dual_channel: bool = False,  # stack Temp as encoder variable 2 (goal architecture)
         temp_ar_diag_range: tuple = (0.5, 0.8),
         temp_slp_effect_strength: float = 0.4,
@@ -130,6 +131,9 @@ class SavarDataset(torch.utils.data.Dataset):
         # Suffix the cache key when precipitation is on, so toggling regenerates a fresh dataset.
         if enable_precip:
             self.savar_name = f"{self.savar_name}_precip"
+            # Kernel width sets the SLP→precip link density; key it so changing it regenerates.
+            if precip_kernel_sigma != 0.30:
+                self.savar_name = f"{self.savar_name}_pks{precip_kernel_sigma}"
         # v2 topology changes need a fresh cache too.
         if enable_temp:
             self.savar_name = f"{self.savar_name}_temp{n_temp_latents}"
@@ -204,6 +208,7 @@ class SavarDataset(torch.utils.data.Dataset):
         self.n_temp_latents_gt = n_temp_latents
         self.temp_slp_lag = temp_slp_lag
         self.temp_mode_offset_frac = temp_mode_offset_frac
+        self.precip_kernel_sigma = precip_kernel_sigma
         self.dual_channel = dual_channel
         self.temp_norm_mean = None
         self.temp_norm_std = None
@@ -572,6 +577,7 @@ class SavarDataset(torch.utils.data.Dataset):
                 n_temp_latents=self.n_temp_latents_gt,
                 temp_slp_lag=self.temp_slp_lag,
                 temp_mode_offset_frac=self.temp_mode_offset_frac,
+                precip_kernel_sigma=self.precip_kernel_sigma,
                 temp_ar_diag_range=self.temp_ar_diag_range,
                 temp_slp_effect_strength=self.temp_slp_effect_strength,
                 temp_co2_effect_strength=self.temp_co2_effect_strength,

@@ -197,6 +197,7 @@ def main(experiment_params, data_params, train_params, model_params, optim_param
             n_temp_latents=savar_params.n_temp_latents,
             temp_slp_lag=savar_params.temp_slp_lag,
             temp_mode_offset_frac=savar_params.temp_mode_offset_frac,
+            precip_kernel_sigma=savar_params.precip_kernel_sigma,
             dual_channel_encoder=model_params.dual_channel_encoder,
             temp_ar_diag_range=savar_params.temp_ar_diag_range,
             temp_slp_effect_strength=savar_params.temp_slp_effect_strength,

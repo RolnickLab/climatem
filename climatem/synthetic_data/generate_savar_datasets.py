@@ -527,6 +527,7 @@ def generate_save_savar_data(  # noqa: C901
     n_temp_latents=3,
     temp_slp_lag=0,
     temp_mode_offset_frac=0.5,
+    precip_kernel_sigma=0.18,
     temp_ar_diag_range=(0.5, 0.8),
     temp_slp_effect_strength=0.4,
     temp_co2_effect_strength=0.5,
@@ -1013,6 +1014,7 @@ def generate_save_savar_data(  # noqa: C901
             z_t=z_t_for_precip,
             w_k_gt=w_k_gt_for_precip,
             gamma_k_min=gamma_k_min,
+            kernel_sigma=precip_kernel_sigma,
         )
 
     # --- Save slow-dynamics diagnostics --------------------------------------

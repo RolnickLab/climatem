@@ -210,6 +210,7 @@ class CausalClimateDataModule(ClimateDataModule):
                     n_temp_latents=getattr(self.hparams, "n_temp_latents", 3),
                     temp_slp_lag=getattr(self.hparams, "temp_slp_lag", 0),
                     temp_mode_offset_frac=getattr(self.hparams, "temp_mode_offset_frac", 0.5),
+                    precip_kernel_sigma=getattr(self.hparams, "precip_kernel_sigma", 0.18),
                     dual_channel=getattr(self.hparams, "dual_channel_encoder", False),
                     temp_ar_diag_range=getattr(self.hparams, "temp_ar_diag_range", (0.5, 0.8)),
                     temp_slp_effect_strength=getattr(self.hparams, "temp_slp_effect_strength", 0.4),

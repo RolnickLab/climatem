@@ -442,6 +442,7 @@ class savarParams:
         n_temp_latents: int = 3,  # Number of temperature latent modes
         temp_slp_lag: int = 1,
         temp_mode_offset_frac: float = 0.5,  # Displace Temp modes off the SLP mode grid (fraction of comp_size). 0.0 = co-located = ill-posed benchmark (Temp/SLP modes 92-98% collinear); 0.5 = half-tile stagger  # Lag of the SLP → Temp coupling. 1 (default) makes the edge representable by the model's lagged-only transition; 0 reproduces the original instantaneous design (head-only mode only)
+        precip_kernel_sigma: float = 0.18,  # Gaussian width (normalized grid units) for SLP→precip link decay. 0.18 → local 1-to-1 (each precip mode driven by its single nearest SLP mode, given the current mode geometry). 0.30 (old default) coupled precip to SLP modes ~0.5 domain away → 12/16-dense graph dominated by weak tail edges. See PROJECT_STATE §precip-locality.
         temp_ar_diag_range: tuple = (0.5, 0.8),  # Diagonal (persistence) range for L_TT
         temp_slp_effect_strength: float = 0.4,  # Max magnitude for SLP → Temp coefficients (L_TW)
         temp_co2_effect_strength: float = 0.5,  # CO2 → Temp coefficient magnitude (positive)
@@ -505,6 +506,7 @@ class savarParams:
         self.n_temp_latents = n_temp_latents
         self.temp_slp_lag = temp_slp_lag
         self.temp_mode_offset_frac = temp_mode_offset_frac
+        self.precip_kernel_sigma = precip_kernel_sigma
         self.temp_ar_diag_range = temp_ar_diag_range
         self.temp_slp_effect_strength = temp_slp_effect_strength
         self.temp_co2_effect_strength = temp_co2_effect_strength

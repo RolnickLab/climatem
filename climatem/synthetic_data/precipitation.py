@@ -41,7 +41,7 @@ logger = get_logger(__name__)
 # surface minimal for the first iteration. If/when we need to ablate these,
 # promote to savarParams.
 DEFAULT_N_PRECIP_MODES = 4
-DEFAULT_KERNEL_SIGMA = 0.30  # in normalized [0, 1] grid units
+DEFAULT_KERNEL_SIGMA = 0.18  # in normalized [0, 1] grid units. 0.18 → local 1-to-1 SLP→precip coupling given the current mode geometry (nearest SLP mode ~0.04 away, next ~0.48). 0.30 (old) reached the far modes → 12/16-dense weak-tail graph. See PROJECT_STATE §precip-locality.
 DEFAULT_STRENGTH_SLP = 0.40  # max link coefficient SLP -> P (before kernel decay)
 DEFAULT_LINK_THRESHOLD = 0.05  # prune links below this magnitude
 DEFAULT_LATENT_NOISE_STD = 0.05
