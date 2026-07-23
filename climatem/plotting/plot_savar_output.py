@@ -1644,7 +1644,26 @@ class SavarPlotter(Plotter):
                 matched_inf = col_ind.tolist()
                 unmatched_inf = [c for c in range(n_climate_model) if c not in matched_inf]
                 climate_perm = matched_inf + unmatched_inf  # length n_climate_model
-                full_perm = list(climate_perm) + list(range(n_climate_model, d_total))
+                tail_perm = list(range(n_climate_model, d_total))
+                # Dual-channel: the tail latents are the Temp variable's block, not
+                # forcing latents. Permute them to GT temp-mode order too — otherwise
+                # the SLP->Temp (green) and Temp->Temp blocks display shifted by the
+                # spare-latent offset, making a correct L_TW look wrong.
+                blocks = getattr(self, "_var_blocks", None)
+                gt_temp_modes = getattr(learner, "gt_temp_modes", None)
+                if blocks and gt_temp_modes is not None and modes_inferred is not None:
+                    d_z = blocks["d_z"]
+                    inner = getattr(getattr(learner, "model", None), "module", getattr(learner, "model", None))
+                    w_dec = inner.autoencoder.get_w_decoder().detach().cpu().numpy()
+                    if w_dec.shape[0] >= 2:  # (d, d_x, d_z)
+                        temp_cols = w_dec[1]  # (d_x, d_z)
+                        n_t = gt_temp_modes.shape[0]
+                        perm, _signs, _mc, _ok = hungarian_align_modes(gt_temp_modes.reshape(n_t, -1), temp_cols.T)
+                        matched_t = perm.tolist()
+                        unmatched_t = [c for c in range(d_z) if c not in matched_t]
+                        temp_perm = matched_t + unmatched_t
+                        tail_perm = [n_climate_model + t for t in temp_perm]
+                full_perm = list(climate_perm) + tail_perm
                 mat1_to_plot = mat1_to_plot[:, full_perm, :][:, :, full_perm]
 
         # Prepare ground truth adjacency matrix
@@ -1676,8 +1695,15 @@ class SavarPlotter(Plotter):
             self._var_blocks = None
 
         # Create figure and plot
-        fig = plt.figure(constrained_layout=True)
-        fig.suptitle("Adjacency matrices: learned vs ground-truth")
+        # Size the figure to the grid: tau columns, up to 3 rows (learned/GT/diff),
+        # plus a reserved strip at the bottom for the legend. The default figure is
+        # far too small for a tau x 3 grid of matrices with readable tick labels.
+        n_grid_rows = 1 if effective_no_gt else 3
+        fig = plt.figure(
+            figsize=(max(2.6 * tau, 10), 2.5 * n_grid_rows + 1.1),
+            constrained_layout=True,
+        )
+        fig.suptitle("Adjacency matrices: learned vs ground-truth", fontsize=13)
 
         if tau == 1:
             self._plot_adjacency_single_time(fig, mat1_to_plot, mat2_aligned, effective_no_gt, forcing_indices)
@@ -1689,7 +1715,10 @@ class SavarPlotter(Plotter):
         else:
             fname = f"adjacency_{name_suffix}.png"
 
-        plt.savefig(path / fname, format="png")
+        # bbox_inches="tight" expands the saved canvas to include the fig.legend
+        # placed below the axes (constrained_layout does not manage fig-level
+        # legends, so without this the patches are clipped into the tick labels).
+        plt.savefig(path / fname, format="png", bbox_inches="tight")
         plt.close()
 
     # --- Dual-channel adjacency rendering -----------------------------------
@@ -1814,17 +1843,19 @@ class SavarPlotter(Plotter):
                 label="Temp → SLP  (anti-causal: GT empty)",
             ),
         ]
-        # Bottom-centre, horizontal: an upper-right legend collides with the
-        # suptitle and with the right-hand subplot titles.
+        # Legend inside the bottom margin the figsize reserves for it. A negative
+        # bbox_to_anchor gets clipped under constrained_layout (the previous cause
+        # of the missing colour patches); anchoring just above the bottom edge with
+        # the subfigures already leaving room keeps the four patches visible.
         fig.legend(
             handles=legend_elements,
-            loc="lower center",
-            bbox_to_anchor=(0.5, -0.04),
+            loc="upper center",
+            bbox_to_anchor=(0.5, -0.02),
             ncol=4,
-            fontsize=7,
+            fontsize=9,
             framealpha=0.95,
             title="rows = target,  cols = source        W* = SLP latents,  T* = Temp latents",
-            title_fontsize=7,
+            title_fontsize=9,
         )
 
     def plot_original_savar(self, data, lat, lon, path):
