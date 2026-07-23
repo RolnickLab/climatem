@@ -1359,31 +1359,50 @@ class SavarPlotter(Plotter):
                 title_suffix = " (aligned to GT)"
                 alignment_ok = True
 
-        lmax = max(float(np.abs(L_gt_match).max()), float(np.abs(L_to_plot).max()))
+        # The learned latents are identifiable only up to scale, so |L_learned| can be
+        # orders of magnitude smaller (or larger) than |L_gt| while having the SAME
+        # structure. A shared colour scale then renders the smaller matrix flat/empty.
+        # Give each panel its OWN symmetric scale (structure-visible), print the true
+        # absmax in each title (magnitude gap stays explicit, not hidden), and show the
+        # third panel as the structural residual after rescaling learned -> GT norm.
+        gt_absmax = float(np.abs(L_gt_match).max()) or 1.0
+        learned_absmax = float(np.abs(L_to_plot).max()) or 1.0
+        gt_fro = float(np.linalg.norm(L_gt_match)) + 1e-12
+        learned_fro = float(np.linalg.norm(L_to_plot)) + 1e-12
+        L_rescaled = L_to_plot * (gt_fro / learned_fro)  # match GT overall magnitude for a fair diff
+        diff_mat = L_rescaled - L_gt_match if alignment_ok else None
+
+        panels = [
+            (L_gt_match, f"L_gt (max {gt_absmax:.3g})", gt_absmax),
+            (L_to_plot, f"L_learned{title_suffix}\nmax {learned_absmax:.3g} — own scale", learned_absmax),
+            (
+                diff_mat,
+                f"L_rescaled − L_gt\n(learned ×{gt_fro / learned_fro:.1f} to GT norm)" if alignment_ok else None,
+                gt_absmax,
+            ),
+        ]
         fig, axes = plt.subplots(1, 3, figsize=(12, 4))
-        for ax, mat, title in zip(
-            axes,
-            [L_gt_match, L_to_plot, L_to_plot - L_gt_match] if alignment_ok else [L_gt_match, L_to_plot, None],
-            ["L_gt", "L_learned" + title_suffix, "L − L_gt" if alignment_ok else "(diff skipped — no alignment)"],
-        ):
+        for ax, (mat, title, panel_max) in zip(axes, panels):
             if mat is None:
                 ax.axis("off")
                 ax.set_title("diff skipped — no alignment", fontsize=10)
                 continue
-            im = ax.imshow(mat, cmap="RdBu_r", vmin=-lmax, vmax=lmax)
-            ax.set_title(title)
+            im = ax.imshow(mat, cmap="RdBu_r", vmin=-panel_max, vmax=panel_max)
+            ax.set_title(title, fontsize=9)
             ax.set_xlabel("z_W (climate latent)")
             ax.set_ylabel("z_P (precip latent)")
+            # Adaptive numeric format so small-magnitude matrices don't all print "0.00".
+            cell_fmt = "{:.2f}" if panel_max >= 0.1 else "{:.1e}"
             for r in range(mat.shape[0]):
                 for c in range(mat.shape[1]):
                     ax.text(
                         c,
                         r,
-                        f"{mat[r, c]:.2f}",
+                        cell_fmt.format(mat[r, c]),
                         ha="center",
                         va="center",
-                        fontsize=8,
-                        color="white" if abs(mat[r, c]) > 0.5 * lmax else "black",
+                        fontsize=7,
+                        color="white" if abs(mat[r, c]) > 0.5 * panel_max else "black",
                     )
             plt.colorbar(im, ax=ax, fraction=0.046)
         fig.tight_layout()
@@ -1391,9 +1410,15 @@ class SavarPlotter(Plotter):
         plt.close(fig)
         logger.info("Saved precip_L_matrices.png")
 
+        # Scale-invariant edge cut: a fraction of the learned matrix's OWN absmax, not
+        # an absolute value tuned to GT scale (latents are identifiable only up to
+        # scale). Used for both the reported metrics and the thresholded plot below.
+        rel_frac = 0.15
+        learned_cut = rel_frac * (float(np.abs(L_to_plot).max()) or 1.0)
+
         # Metrics — only when alignment passed the quality gate.
         if alignment_ok and L_to_plot.shape == L_gt_match.shape:
-            learned_edges_metric = (np.abs(L_to_plot) > thresh).astype(int)
+            learned_edges_metric = (np.abs(L_to_plot) > learned_cut).astype(int)
             gt_edges_metric = (np.abs(L_gt_match) > 0).astype(int)
             tp = int(((learned_edges_metric == 1) & (gt_edges_metric == 1)).sum())
             fp = int(((learned_edges_metric == 1) & (gt_edges_metric == 0)).sum())
@@ -1417,14 +1442,14 @@ class SavarPlotter(Plotter):
                 [f"{c:+.2f}" for c in row_corrs],
             )
 
-        learned_edges = (np.abs(L_to_plot) > thresh).astype(int)
+        learned_edges = (np.abs(L_to_plot) > learned_cut).astype(int)
         gt_edges = (np.abs(L_gt_match) > 0).astype(int)
         diff = learned_edges - gt_edges  # +1 = FP, −1 = FN
         fig, axes = plt.subplots(1, 3, figsize=(12, 4))
         for ax, mat, title, cmap, vlim in zip(
             axes,
             [gt_edges, learned_edges, diff],
-            ["GT edges", f"Learned edges (|L|>{thresh})", "diff (+FP / −FN)"],
+            ["GT edges", f"Learned edges (|L| > {rel_frac:.0%}·max)", "diff (+FP / −FN)"],
             ["Greys", "Greys", "RdBu_r"],
             [(0, 1), (0, 1), (-1, 1)],
         ):
