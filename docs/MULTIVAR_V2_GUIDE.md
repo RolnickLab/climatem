@@ -668,6 +668,44 @@ the learned latent order is not the GT order):
 and it works: every GT edge found, one false positive. `L_TT` recovers all 3 AR
 self-loops but misses the single real off-diagonal edge (coef 0.263).
 
+### 13.1b LIMITATION — precipitation collapses to a spatially-flat Gamma
+
+**Status: open limitation, parameter mitigation under test (not a wiring bug).**
+
+Under the frozen-`W_P` PrecipHead with a Gamma NLL, the model reliably converges
+to a spatially-constant precipitation prediction and does not recover the
+SLP->precip coupling `L_PW`.
+
+Evidence it is a training-dynamics trap, not a broken head:
+- The head is correctly constructed (`W_k`, `log_k_bias`, `L` all present and
+  wired; the Gamma NLL is nonzero and finite; init gradient on `L` has norm 3.88).
+- **Isolation test** — fit only `L, W_k` on clean GT latents (Adam, 800 steps):
+  reaches **corr 0.98** with GT `L_PW`. The head *can* represent the mapping.
+- **Full training** — trained `L` has mean|abs| 0.002 and **corr 0.01** with GT
+  (i.e. random). Both channels collapse: `mu = softplus(z_P·W_P) ≈ softplus(0)
+  ≈ 0.69` and `k = softplus(z_T·W_k + log_k_bias) ≈ 1.04`, uniform in space.
+
+Why it happens: GT precip has mean 0.78, std 1.06. A *constant* Gamma(k=1.04,
+mean=0.69) already matches the mean and scores a decent NLL. That flat solution
+is a strong local optimum; the frozen-`W_P` design means the only route to
+spatial structure is through `L` (and `z_W`), and gradient descent parks at the
+constant before developing it. The loss/penalty curves confirm the encoder+ELBO
+converge by ~iteration 1500, so the head has thousands of flat-reconstruction
+iterations available and still does not escape — ruling out slow convergence.
+
+This is the *same* constant-mean attractor first seen in the head-only precip
+(the original `mu = 0.693` collapse). The Gamma shape channel (`W_k`) inherits
+the same fate: with `z_P` and thus `mu` flat, there is no residual structure for
+the shape term to explain.
+
+Mitigation being tested (parameter-only, no code change): raise
+`precip_recons_coeff` (100 -> 500) so the precip gradient dominates enough to
+leave the flat basin. Since the mean is already matched at the flat solution,
+extra weight lands mostly on the structure-learning gradient. If this fails, the
+honest conclusion is that a frozen-`W_P` + Gamma-NLL head is prone to a
+degenerate optimum on this benchmark — a reportable limitation of that head
+design, independent of the causal-discovery machinery.
+
 ### 13.1 The over-connection was a mis-specified budget, not a model failure
 
 The model learned 46 edges against a 21-edge ground truth, 17 of them in the
