@@ -619,6 +619,7 @@ class SavarPlotter(Plotter):
         """
         grid_shape = (learner.lat, learner.lon)
         logger.info("Creating SAVAR feature maps visualization")
+        w_adj_full = w_adj  # (d, d_x, d_z) — keep all variables for the Temp (var-1) maps
         w_adj = w_adj[0]  # Now w_adj_mean should be (lat*lon, num_latents)
         d_z = w_adj.shape[1]
         logger.info(f"Model dimension: d_z = {d_z}")
@@ -658,6 +659,18 @@ class SavarPlotter(Plotter):
         if len(climate_indices) > 0:
             self._plot_climate_feature_maps(
                 learner, w_adj, grid_shape, climate_indices, iteration, plot_through_time, path
+            )
+
+        # ==== Figure 1b: Temp Latents vs Ground Truth (dual-channel var-1 decoder) ====
+        # Mirror of the climate maps for the second encoded variable (Temp). Only the
+        # VALID temp latents are shown (per-variable d_z drops the spare); GT is the
+        # temp mode weights loaded into learner.gt_temp_modes.
+        gt_temp_modes = getattr(learner, "gt_temp_modes", None)
+        if getattr(model, "dual_channel", False) and w_adj_full.shape[0] >= 2 and gt_temp_modes is not None:
+            d_z_per_var = getattr(model, "d_z_per_var", None)
+            n_temp = d_z_per_var[1] if d_z_per_var is not None else int(gt_temp_modes.shape[0])
+            self._plot_temp_feature_maps(
+                w_adj_full[1], grid_shape, list(range(n_temp)), gt_temp_modes, iteration, plot_through_time, path
             )
 
         # ==== Figure 2: CO2 Forcing - Ground Truth vs Forcing Decoder Reconstruction ====
@@ -728,6 +741,51 @@ class SavarPlotter(Plotter):
         plt.savefig(path / fname)
         plt.close()
         logger.info(f"Saved climate latent feature maps to {fname}")
+
+    def _plot_temp_feature_maps(
+        self, w_temp, grid_shape, temp_indices, gt_temp_modes, iteration, plot_through_time, path
+    ):
+        """
+        Plot Temp latent decoder feature maps vs GT temp modes (dual-channel var-1).
+
+        Mirror of :meth:`_plot_climate_feature_maps` for the second encoded variable.
+        ``w_temp`` is the var-1 decoder block ``(d_x, d_z)``; only the valid temp
+        latents (``temp_indices``) are drawn — the spare padded latent is omitted.
+        """
+        n_temp_plots = len(temp_indices) + 1  # +1 for ground truth
+        n_rows = int(np.sqrt(n_temp_plots)) + 1
+        n_cols = int(np.ceil(n_temp_plots / n_rows))
+
+        fig, axs = plt.subplots(nrows=n_rows, ncols=n_cols, figsize=(n_cols * 3, n_rows * 3))
+        axs = np.atleast_2d(axs)
+
+        # GT panel: summed temp modes (gt_temp_modes is (n_temp, lat, lon)).
+        ax = axs.flat[0]
+        gt_sum = gt_temp_modes.sum(axis=0) if gt_temp_modes.ndim == 3 else gt_temp_modes
+        im = ax.imshow(gt_sum, cmap="viridis")
+        divider = make_axes_locatable(ax)
+        plt.colorbar(im, cax=divider.append_axes("right", size="5%", pad=0.05))
+        ax.set_title("Ground-Truth\nTemp Modes", fontsize="large")
+        ax.tick_params(axis="both", labelsize="large")
+
+        # Learned temp latent decoder patterns.
+        for plot_idx, latent_idx in enumerate(temp_indices):
+            ax = axs.flat[plot_idx + 1]
+            data = w_temp[:, latent_idx].reshape(grid_shape)
+            divider = make_axes_locatable(ax)
+            im = ax.imshow(data, cmap="viridis")
+            plt.colorbar(im, cax=divider.append_axes("right", size="5%", pad=0.05))
+            ax.set_title(f"Temp Latent {latent_idx}", fontsize="large")
+            ax.tick_params(axis="both", labelsize="large")
+
+        for ax in axs.flat[n_temp_plots:]:
+            fig.delaxes(ax)
+
+        fig.tight_layout()
+        fname = f"spatial_aggregation_temp_{iteration}.png" if plot_through_time else "spatial_aggregation_temp.png"
+        plt.savefig(path / fname)
+        plt.close()
+        logger.info(f"Saved temp latent feature maps to {fname}")
 
     def plot_climate_mode_strength_recovered(
         self,
