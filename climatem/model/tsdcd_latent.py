@@ -57,6 +57,7 @@ class Mask(nn.Module):
         fixed: bool = False,
         fixed_output_fraction: float = 1.0,
         nodiag: bool = False,
+        latent_valid: "torch.Tensor | None" = None,
     ):
         super().__init__()
 
@@ -89,6 +90,14 @@ class Mask(nn.Module):
             if self.instantaneous:
                 # TODO: G[0] or G[-1]
                 self.fixed_mask[-1, torch.arange(self.fixed_mask.size(1)), torch.arange(self.fixed_mask.size(2))] = 0
+            # Per-variable d_z: structurally remove "spare" latents (padding beyond a
+            # variable's causal count) from the graph — no incoming or outgoing edges.
+            # This is what lets per-variable d_z work on padded (d*d_z) tensors.
+            if latent_valid is not None:
+                invalid = ~latent_valid.to(torch.bool).reshape(-1)
+                if bool(invalid.any()):
+                    self.fixed_mask[:, invalid, :] = 0
+                    self.fixed_mask[:, :, invalid] = 0
         else:
             if self.instantaneous:
                 # Logits initialized to 5: sigmoid(5) ~ 0.993, all edges start "present".
@@ -483,6 +492,13 @@ class LatentTSDCD(nn.Module):
         # transition; TempHead disabled; PrecipHead shape channel reads the
         # var-1 posterior slice. Requires d >= 2 and use_forced_latents=False.
         dual_channel: bool = False,
+        # Per-variable *causal* latent counts. Tensors stay padded at d_z (= max),
+        # but latents beyond d_z_per_var[i] for variable i are marked invalid and
+        # structurally removed from the causal graph (Mask fixes their rows/cols to
+        # 0). None → uniform [d_z]*d, i.e. today's behaviour (d=1 byte-identical).
+        # Used to give Temp exactly n_temp_latents (3) latents vs SLP's 4, killing
+        # the spare-latent spurious Temp→Temp edges.
+        d_z_per_var: "list[int] | None" = None,
     ):
         """
         Args:
@@ -587,6 +603,20 @@ class LatentTSDCD(nn.Module):
             )
         if self.dual_channel and self.d < 2:
             raise ValueError(f"dual_channel=True requires d >= 2 (got d={self.d}). Set d=2 in the caller.")
+
+        # Per-variable causal latent counts → a flat validity mask over the
+        # (d*d_z) global latent axis. Latents beyond d_z_per_var[i] are "spare":
+        # they stay in the padded tensors but are removed from the causal graph.
+        if d_z_per_var is None:
+            d_z_per_var = [self.d_z] * self.d
+        if len(d_z_per_var) != self.d or any(c < 1 or c > self.d_z for c in d_z_per_var):
+            raise ValueError(f"d_z_per_var {d_z_per_var} must have length d={self.d} with each 1..d_z={self.d_z}")
+        self.d_z_per_var = list(d_z_per_var)
+        latent_valid = torch.zeros(self.d, self.d_z, dtype=torch.bool)
+        for i, c in enumerate(self.d_z_per_var):
+            latent_valid[i, :c] = True
+        self.register_buffer("latent_valid", latent_valid)  # (d, d_z)
+        self.register_buffer("latent_valid_flat", latent_valid.reshape(-1))  # (d*d_z,)
 
         # Phase 3 — optional PrecipHead. Constructed only when both knobs supply.
         # v2 mode is auto-triggered when n_temp_latents > 0 AND gamma_shape_projector_init
@@ -796,6 +826,7 @@ class LatentTSDCD(nn.Module):
             latent=True,
             fixed=fixed,
             fixed_output_fraction=fixed_output_fraction,
+            latent_valid=self.latent_valid_flat,
         )
         # if self.debug_gt_graph:
         #     if self.instantaneous:

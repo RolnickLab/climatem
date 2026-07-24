@@ -266,10 +266,17 @@ class TrainingLatent:
                 # to the d=1 case so ALM thresholds don't need retuning.
                 n_climate = getattr(model, "n_climate_latents", self.d_z)
                 self.ortho_normalization = self.d_x * n_climate  # per-block scale, matches d=1 tuning
+                # Sparsity fraction is (active edges) / (possible edges among the
+                # TRUE latents). With per-variable d_z, "spare" latents are fixed out
+                # of the graph, so the denominator uses the valid-latent count, not
+                # the padded d*d_z. For d=1 / uniform d_z, n_valid == d*d_z exactly,
+                # so this is byte-identical to the previous behaviour.
+                valid_flat = getattr(model, "latent_valid_flat", None)
+                n_valid = int(valid_flat.sum().item()) if valid_flat is not None else model.d * self.d_z
                 if self.instantaneous:
-                    self.sparsity_normalization = (self.tau + 1) * (model.d * self.d_z) ** 2
+                    self.sparsity_normalization = (self.tau + 1) * n_valid**2
                 else:
-                    self.sparsity_normalization = self.tau * (model.d * self.d_z) ** 2
+                    self.sparsity_normalization = self.tau * n_valid**2
 
     def train_with_QPM(self):  # noqa: C901
         """

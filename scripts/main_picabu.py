@@ -292,6 +292,15 @@ def main(experiment_params, data_params, train_params, model_params, optim_param
             ),
             gamma_k_min=getattr(savar_params, "gamma_k_min", 0.5),
             dual_channel=model_params.dual_channel_encoder,
+            # Per-variable causal latent counts: SLP (var 0) keeps the full d_z
+            # climate latents; Temp (vars >=1) gets n_temp_latents (< d_z), so the
+            # spare padded Temp latent is fixed out of the causal graph. None for
+            # non-dual / d=1 runs → uniform [d_z]*d, identical to prior behaviour.
+            d_z_per_var=(
+                [experiment_params.d_z] + [model_params.n_temp_latents] * (d - 1)
+                if (model_params.dual_channel_encoder and model_params.n_temp_latents > 0)
+                else None
+            ),
         )
 
     # Make folder to save run results
@@ -615,12 +624,16 @@ if __name__ == "__main__":
             if not savar_params.is_forced:
                 model_params.use_exogenous = False
             # Sparsity budget: threshold is a FRACTION of the (N^2 * tau) possible
-            # links, where N is the TOTAL latent count. The constraint normalises
-            # by (d*d_z)^2 * tau, so N must be d*d_z — using per-variable d_z here
-            # doubles the edge budget for a dual-channel (d=2) run: measured 0.15
-            # -> 48 allowed edges against a 21-edge ground truth, and the model
-            # duly filled it with 46 (mostly spurious anti-causal edges).
-            n_latents_total = experiment_params.d_z * (2 if model_params.dual_channel_encoder else 1)
+            # links, where N is the TRUE total latent count. The constraint now
+            # normalises by n_valid^2 * tau (n_valid = sum of per-variable counts),
+            # so N must match. For dual-channel this is n_climate + n_temp = 4 + 3 =
+            # 7 (the spare Temp latent is fixed out of the graph), giving budget 21
+            # against a 21-edge GT — previously d*d_z = 8 gave budget 24 and the
+            # model filled the 3-edge slack with spurious Temp->Temp edges.
+            if model_params.dual_channel_encoder:
+                n_latents_total = n_climate_latents + model_params.n_temp_latents
+            else:
+                n_latents_total = experiment_params.d_z
             if savar_params.difficulty == "easy":
                 optim_params.sparsity_upper_threshold = 1 / (
                     n_latents_total * experiment_params.tau
