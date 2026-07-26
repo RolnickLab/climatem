@@ -952,6 +952,15 @@ class LatentTSDCD(nn.Module):
                 mu[:, i] = q_mu
                 std[:, i] = q_std
 
+        # Tier 2 (per-variable d_z): force "spare" latents to carry no posterior
+        # signal. Zeroing z means they cannot flow into decode or the transition;
+        # zeroing the posterior mean means their encoder rows get no gradient and
+        # stay inert. std is left as-is (the spare's KL is masked out in forward).
+        # For d=1 / uniform d_z, latent_valid is all-True so this is a no-op.
+        valid = self.latent_valid.to(z.device)  # (d, d_z) bool
+        z = z * valid[None, None, :, :]
+        mu = mu * valid[None, :, :]
+
         return z, mu, std
 
     def transition(self, z, mask, y_co2=None, y_aerosol=None):
@@ -1129,6 +1138,10 @@ class LatentTSDCD(nn.Module):
                 - 0.5
             )
 
+        # Tier 2: do not regularise "spare" latents — their posterior is masked to
+        # the prior in encode and they are isolated from the graph. Zero their KL
+        # contribution before summing. No-op for d=1 / uniform d_z (all-True mask).
+        kl_raw = kl_raw * self.latent_valid.to(kl_raw.device)[None, :, :]
         kl = torch.sum(kl_raw, dim=[2]).mean()
         # kl = torch.sum(0.5 * (torch.log(pz_std**2) - torch.log(q_std_y**2)) + 0.5 *
         # (q_std_y**2 + (q_mu_y - pz_mu) ** 2) / pz_std**2 - 0.5, dim=[1, 2]).mean()

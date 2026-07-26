@@ -1760,7 +1760,19 @@ class TrainingLatent:
             # nonneg relu — kills them permanently (observed: SLP lost 2 of 4
             # modes on the first dual run). Stacking removes that channel.
             # d=1 is byte-identical to the original single-block constraint.
-            blocks = [w_climate[i].T @ w_climate[i] - torch.eye(k, device=w.device) for i in range(w_climate.shape[0])]
+            # Tier 2 (per-variable d_z): exclude "spare" latents from the ortho
+            # objective. Multiplying each block by its per-variable valid outer-
+            # product zeros the spare's diagonal (so it is not forced to unit norm)
+            # and its cross-terms (so valid columns are not forced orthogonal to it).
+            # No-op for d=1 / uniform d_z (all-True mask).
+            valid = getattr(self.model, "latent_valid", None)
+            blocks = []
+            for i in range(w_climate.shape[0]):
+                blk = w_climate[i].T @ w_climate[i] - torch.eye(k, device=w.device)
+                if valid is not None:
+                    vi = valid[i, :k].to(device=w.device, dtype=w.dtype)  # (k,)
+                    blk = blk * (vi[:, None] * vi[None, :])
+                blocks.append(blk)
             h = torch.cat(blocks, dim=0) / self.ortho_normalization
         else:
             h = torch.as_tensor([0.0])
