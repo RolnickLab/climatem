@@ -651,9 +651,7 @@ class SavarPlotter(Plotter):
         co2_indices = list(range(n_climate, n_climate + n_co2))
         aerosol_indices = list(range(n_climate + n_co2, d_z))
 
-        logger.info(
-            f"Climate latents: {climate_indices}, CO2 latents: {co2_indices}, Aerosol latents: {aerosol_indices}"
-        )
+        logger.info(f"SLP latents: {climate_indices}, CO2 latents: {co2_indices}, Aerosol latents: {aerosol_indices}")
 
         # ==== Figure 1: Climate Latents vs Ground Truth ====
         if len(climate_indices) > 0:
@@ -717,7 +715,7 @@ class SavarPlotter(Plotter):
         divider = make_axes_locatable(ax)
         cax = divider.append_axes("right", size="5%", pad=0.05)
         plt.colorbar(im, cax=cax)
-        ax.set_title("Ground-Truth\nClimate Modes", fontsize="large")
+        ax.set_title("Ground-Truth\nSLP Modes", fontsize="large")
         ax.tick_params(axis="both", labelsize="large")
 
         # Plot climate latent features
@@ -728,19 +726,17 @@ class SavarPlotter(Plotter):
             cax = divider.append_axes("right", size="5%", pad=0.05)
             im = ax.imshow(data, cmap="viridis")
             plt.colorbar(im, cax=cax)
-            ax.set_title(f"Climate Latent {latent_idx}", fontsize="large")
+            ax.set_title(f"SLP Latent {latent_idx}", fontsize="large")
             ax.tick_params(axis="both", labelsize="large")
 
         for ax in axs.flat[n_climate_plots:]:
             fig.delaxes(ax)
 
         fig.tight_layout()
-        fname = (
-            f"spatial_aggregation_climate_{iteration}.png" if plot_through_time else "spatial_aggregation_climate.png"
-        )
+        fname = f"spatial_aggregation_slp_{iteration}.png" if plot_through_time else "spatial_aggregation_slp.png"
         plt.savefig(path / fname)
         plt.close()
-        logger.info(f"Saved climate latent feature maps to {fname}")
+        logger.info(f"Saved SLP latent feature maps to {fname}")
 
     def _plot_temp_feature_maps(
         self, w_temp, grid_shape, temp_indices, gt_temp_modes, iteration, plot_through_time, path
@@ -938,7 +934,7 @@ class SavarPlotter(Plotter):
             ax_gt.set_ylabel("amplitude")
         axs[-1, 0].set_xlabel("year")
         axs[-1, 1].set_xlabel("year")
-        fig.suptitle(f"Climate mode amplitude (last {n_show} steps): GT vs reconstruction (split axes)")
+        fig.suptitle(f"SLP mode amplitude (last {n_show} steps): GT vs reconstruction (split axes)")
         fig.tight_layout()
         fname = (
             f"climate_mode_strength_recovered_{iteration}.png"
@@ -972,7 +968,7 @@ class SavarPlotter(Plotter):
             ax.legend(fontsize=9, loc="upper right")
         for ax in axs[n_climate:]:
             fig.delaxes(ax)
-        fig.suptitle(f"Climate mode amplitude (last {n_show} steps): GT vs reconstruction (overlay)")
+        fig.suptitle(f"SLP mode amplitude (last {n_show} steps): GT vs reconstruction (overlay)")
         fig.supxlabel("year")
         fig.supylabel("amplitude")
         fig.tight_layout()
@@ -1281,16 +1277,16 @@ class SavarPlotter(Plotter):
         if include_forcings:
             w_adj_plot = w_adj
             latent_labels = (
-                [f"Climate {i}" for i in range(n_climate)]
+                [f"SLP {i}" for i in range(n_climate)]
                 + [f"CO2 {i}" for i in range(n_co2)]
                 + [f"Aerosol {i}" for i in range(n_aerosol)]
             )
-            latent_types = ["Climate"] * n_climate + ["CO2"] * n_co2 + ["Aerosol"] * n_aerosol
+            latent_types = ["SLP"] * n_climate + ["CO2"] * n_co2 + ["Aerosol"] * n_aerosol
         else:
             # Only show climate latent columns (actually used in observation decoding)
             w_adj_plot = w_adj[:, :n_climate]
-            latent_labels = [f"Climate {i}" for i in range(n_climate)]
-            latent_types = ["Climate"] * n_climate
+            latent_labels = [f"SLP {i}" for i in range(n_climate)]
+            latent_types = ["SLP"] * n_climate
 
         # Create heatmap
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 6))
@@ -1302,7 +1298,7 @@ class SavarPlotter(Plotter):
         if include_forcings:
             ax1.set_title("Observation Decoder Connectivity\n(Forcing latents shown for reference)", fontsize=14)
         else:
-            ax1.set_title("Observation Decoder Connectivity\n(Climate Latents Only)", fontsize=14)
+            ax1.set_title("Observation Decoder Connectivity\n(SLP Latents Only)", fontsize=14)
         ax1.set_xticks(range(len(latent_labels)))
         ax1.set_xticklabels(latent_labels, rotation=45, ha="right", fontsize=10)
         plt.colorbar(im1, ax=ax1, label="Weight Magnitude")
@@ -1310,9 +1306,9 @@ class SavarPlotter(Plotter):
         # Right plot: Latent-wise L2 norms (bar chart)
         latent_norms = np.linalg.norm(w_adj_plot, axis=0)  # L2 norm for each latent
         if include_forcings:
-            type_colors = {"Climate": "tab:green", "CO2": "tab:red", "Aerosol": "tab:blue"}
+            type_colors = {"SLP": "tab:green", "CO2": "tab:red", "Aerosol": "tab:blue"}
         else:
-            type_colors = {"Climate": "tab:blue"}
+            type_colors = {"SLP": "tab:blue"}
         bar_colors = [type_colors[label] for label in latent_types]
 
         ax2.bar(range(len(latent_norms)), latent_norms, color=bar_colors, alpha=0.7)
@@ -1321,14 +1317,14 @@ class SavarPlotter(Plotter):
         if include_forcings:
             ax2.set_title("Latent Usage\n(Forcing latents shown for reference)", fontsize=14)
         else:
-            ax2.set_title("Climate Latent Usage\n(Forcing latents excluded from obs decoder)", fontsize=14)
+            ax2.set_title("SLP Latent Usage\n(Forcing latents excluded from obs decoder)", fontsize=14)
         ax2.set_xticks(range(len(latent_labels)))
         ax2.set_xticklabels(latent_labels, rotation=45, ha="right", fontsize=10)
         ax2.grid(axis="y", alpha=0.3)
         if include_forcings:
             legend_patches = [
                 Patch(facecolor=type_colors[name], label=name)
-                for name in ["Climate", "CO2", "Aerosol"]
+                for name in ["SLP", "CO2", "Aerosol"]
                 if name in latent_types
             ]
             ax2.legend(handles=legend_patches, loc="upper right", fontsize=9)
@@ -1447,7 +1443,7 @@ class SavarPlotter(Plotter):
                 continue
             im = ax.imshow(mat, cmap="RdBu_r", vmin=-panel_max, vmax=panel_max)
             ax.set_title(title, fontsize=9)
-            ax.set_xlabel("z_W (climate latent)")
+            ax.set_xlabel("z_W (SLP latent)")
             ax.set_ylabel("z_P (precip latent)")
             # Adaptive numeric format so small-magnitude matrices don't all print "0.00".
             cell_fmt = "{:.2f}" if panel_max >= 0.1 else "{:.1e}"
