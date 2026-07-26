@@ -58,7 +58,16 @@ class ALM:
         if len(val_loss) >= 3:
             h = h_list[-1]
             if len(self.dim_gamma) > 1:
-                h_scalar = torch.sum(h)
+                # Convergence/mu-growth must use a NON-NEGATIVE norm of the matrix
+                # constraint. torch.sum(h) is a SIGNED sum: for the orthogonality
+                # constraint (W^T W - I), a collapsed decoder (column norms < 1) has
+                # negative diagonal violations, so the signed sum goes negative and
+                # trivially satisfies `h_scalar <= h_threshold` — the constraint then
+                # switches off and latents can die undetected. Sum of absolute values
+                # catches under- and over-scaling alike. The Lagrange multiplier
+                # update below still uses the signed h (correct for an equality
+                # constraint). d=1 healthy runs are unaffected (violation ~0 either way).
+                h_scalar = torch.sum(torch.abs(h))
             else:
                 h_scalar = h
 
