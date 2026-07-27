@@ -255,7 +255,7 @@ class TrainingLatent:
 
         # compute constraint normalization
         with torch.no_grad():
-            d = model.d * model.d_z
+            d = getattr(model, "n_total", model.d * model.d_z)
             full_adjacency = torch.ones((d, d)) - torch.eye(d)
             self.acyclic_constraint_normalization = compute_dag_constraint(full_adjacency).item()
 
@@ -296,6 +296,11 @@ class TrainingLatent:
         # Orthogonality constraint only applies to climate latents (not forcing latents)
         n_climate = getattr(self.model, "n_climate_latents", self.d_z)
         self.n_climate_latents = n_climate  # Store for later use
+        # Ortho violation is a flat column of per-variable (n_climate_i x n_climate_i)
+        # Gram-deviation entries concatenated over variables. For uniform d_z this is
+        # d * n_climate^2 entries, matching the old (d*n_climate, n_climate) stack size.
+        ncpv = getattr(self.model, "n_climate_per_var", [n_climate] * self.model.d)
+        ortho_entries = int(sum(c * c for c in ncpv))
 
         self.ALM_ortho = ALM(
             self.optim_params.ortho_mu_init,
@@ -304,7 +309,7 @@ class TrainingLatent:
             self.optim_params.ortho_omega_mu,
             self.optim_params.ortho_h_threshold,
             self.optim_params.ortho_min_iter_convergence,
-            dim_gamma=(self.model.d * n_climate, n_climate),  # per-variable blocks stacked (d=1: unchanged)
+            dim_gamma=(ortho_entries, 1),  # flat per-variable ragged blocks
             valid_freq=self.train_params.valid_freq,
         )
 
@@ -718,11 +723,13 @@ class TrainingLatent:
         # (schedule_ortho) so the two constraints don't fight during init.
         decoder_utilization_penalty = torch.tensor(0.0, device=self.accelerator.device)
         if self.optim_params.decoder_utilization_coeff > 0 and self.iteration > self.optim_params.schedule_ortho:
-            w_decoder = self.model.autoencoder.get_w_decoder()  # (d, d_x, d_z)
-            if w_decoder.dim() == 3:
-                w_decoder = w_decoder[0]  # → (d_x, d_z)
-            n_climate = getattr(self.model, "n_climate_latents", self.model.d_z)
-            climate_decoder_norms = torch.norm(w_decoder[:, :n_climate], dim=0)  # (n_climate,)
+            w_decoder = self.model.autoencoder.get_w_decoder()  # list of per-variable (d_x, d_z_i)
+            ncpv = getattr(self.model, "n_climate_per_var", None)
+            norms = []
+            for i, wi in enumerate(w_decoder):
+                nc = ncpv[i] if ncpv is not None else wi.shape[1]
+                norms.append(torch.norm(wi[:, :nc], dim=0))  # (n_climate_i,)
+            climate_decoder_norms = torch.cat(norms)  # all variables' climate columns
             min_norm_threshold = self.optim_params.min_forcing_decoder_norm
             norm_deficit = torch.relu(min_norm_threshold - climate_decoder_norms)
             decoder_utilization_penalty = self.optim_params.decoder_utilization_coeff * torch.sum(norm_deficit**2)
@@ -819,7 +826,13 @@ class TrainingLatent:
         # projection of the gradient for w
         if self.model.autoencoder.use_grad_project and not self.no_w_constraint:
             with torch.no_grad():
-                self.model.autoencoder.get_w_decoder().clamp_(min=0.0)
+                # Project raw decoder weights to nonneg (CDSD). With nonneg_decoder,
+                # relu is applied at decode time and the stored params are left as-is
+                # (matches the prior behaviour where get_w_decoder returned a relu copy,
+                # so clamping it was a no-op). Otherwise clamp each per-variable block.
+                if not getattr(self.model.autoencoder, "nonneg_decoder", False):
+                    for wi in self.model.autoencoder.w:
+                        wi.clamp_(min=0.0)
 
             # assert torch.min(self.model.autoencoder.get_w_decoder()) >= 0.0
 
@@ -1341,14 +1354,25 @@ class TrainingLatent:
 
         if self.iteration % self.plot_params.print_freq == 0:
 
-            print(f"Iteration {self.iteration}, Ortho constraint {h_ortho}")
+            # Compact summary of the orthogonality violation (was the full vector, which
+            # is long under the ragged flat layout). max|h| ~ 0 means orthonormal decoders.
+            _ho = h_ortho.detach()
+            print(
+                f"Iteration {self.iteration}, Ortho constraint: "
+                f"max|h|={_ho.abs().max().item():.2e} mean|h|={_ho.abs().mean().item():.2e}"
+            )
+
+            def _stack_ragged(mats):
+                arrs = [m.detach().cpu().numpy() for m in mats]
+                return np.stack(arrs) if len({a.shape for a in arrs}) == 1 else np.array(arrs, dtype=object)
+
             np.save(
                 self.save_path / f"decoder_mat_{self.iteration}.npy",
-                self.model.autoencoder.get_w_decoder().cpu().detach().numpy(),
+                _stack_ragged(self.model.autoencoder.get_w_decoder()),
             )
             np.save(
                 self.save_path / f"encoder_mat_{self.iteration}.npy",
-                self.model.autoencoder.get_w_encoder().cpu().detach().numpy(),
+                _stack_ragged(self.model.autoencoder.get_w_encoder()),
             )
 
             np.save(self.save_path / "x_true_recons_val.npy", x.cpu().detach().numpy())
@@ -1580,10 +1604,11 @@ class TrainingLatent:
         # self.adj_w_tt[int(self.iteration / self.train_params.valid_freq)] = w.item()
         # self.adj_tt[int(self.iteration / self.train_params.valid_freq)] = self.model.get_adj().item()
 
-        # here we just plot the first element of the logvar_decoder and logvar_encoder
+        # Plot a representative element of each logvar. encoder/transition logvars are
+        # now per-variable ParameterLists, so index [variable 0][latent 0].
         self.logvar_decoder_tt.append(self.model.autoencoder.logvar_decoder[0].item())
-        self.logvar_encoder_tt.append(self.model.autoencoder.logvar_encoder[0].item())
-        self.logvar_transition_tt.append(self.model.transition_model.logvar[0, 0].item())
+        self.logvar_encoder_tt.append(self.model.autoencoder.logvar_encoder[0][0].item())
+        self.logvar_transition_tt.append(self.model.transition_model.logvar[0][0].item())
 
     def print_results(self):
         """Print values of many variable: losses, constraint violation, etc.
@@ -1732,7 +1757,8 @@ class TrainingLatent:
 
     def get_acyclicity_violation(self) -> torch.Tensor:
         if self.iteration > 0:
-            adj = self.model.get_adj()[-1].view(self.d * self.d_z, self.d * self.d_z)
+            n_tot = getattr(self.model, "n_total", self.d * self.d_z)
+            adj = self.model.get_adj()[-1].view(n_tot, n_tot)
             h = compute_dag_constraint(adj) / self.acyclic_constraint_normalization
         else:
             h = torch.as_tensor([0.0])
@@ -1741,39 +1767,27 @@ class TrainingLatent:
 
         return h
 
-    def get_ortho_violation(self, w: torch.Tensor) -> float:
+    def get_ortho_violation(self, w) -> float:
+        # `w` is the decoder weights: a LIST of per-variable matrices (d_x, d_z_i)
+        # (get_w_decoder returns per-variable blocks under the ragged model).
 
         if self.iteration > self.optim_params.schedule_ortho:
-            # Only apply orthogonality constraint to climate columns. When forcings are
-            # enabled, the forcing columns are not used in observation decoding and would
-            # bias the ortho objective. n_climate_latents handles both cases (== d_z when
-            # forcings are off).
-            n_climate = getattr(self.model, "n_climate_latents", self.model.d_z)
-            w_climate = w[:, :, :n_climate]
-            k = n_climate
-
-            # d > 1 (dual-channel): orthogonalise each variable's decoder block
-            # INDEPENDENTLY by stacking the per-variable violations to (d*k, k).
-            # Summing them instead (first attempt) lets the variables compensate:
-            # sum_i (W_i^T W_i) = d*I is satisfiable with var-0 owning some columns
-            # and var-1 the others, which zeroes decoder columns and — under the
-            # nonneg relu — kills them permanently (observed: SLP lost 2 of 4
-            # modes on the first dual run). Stacking removes that channel.
-            # d=1 is byte-identical to the original single-block constraint.
-            # Tier 2 (per-variable d_z): exclude "spare" latents from the ortho
-            # objective. Multiplying each block by its per-variable valid outer-
-            # product zeros the spare's diagonal (so it is not forced to unit norm)
-            # and its cross-terms (so valid columns are not forced orthogonal to it).
-            # No-op for d=1 / uniform d_z (all-True mask).
-            valid = getattr(self.model, "latent_valid", None)
-            blocks = []
-            for i in range(w_climate.shape[0]):
-                blk = w_climate[i].T @ w_climate[i] - torch.eye(k, device=w.device)
-                if valid is not None:
-                    vi = valid[i, :k].to(device=w.device, dtype=w.dtype)  # (k,)
-                    blk = blk * (vi[:, None] * vi[None, :])
-                blocks.append(blk)
-            h = torch.cat(blocks, dim=0) / self.ortho_normalization
+            # Orthogonalise each variable's CLIMATE decoder block independently
+            # (W_i^T W_i = I). Blocks are ragged (n_climate_i can differ per variable),
+            # so we flatten each block's (n_climate_i x n_climate_i) violation and
+            # concatenate into one column vector — equivalent, for the elementwise
+            # ("trace") constraint, to the old (d*k, k) stack when counts are uniform.
+            # Stacking per-variable (rather than summing) prevents variables from
+            # compensating by zeroing each other's columns (which the nonneg relu would
+            # kill permanently). d=1 is numerically identical to the original.
+            ncpv = getattr(self.model, "n_climate_per_var", None)
+            entries = []
+            for i, wi in enumerate(w):
+                nc = ncpv[i] if ncpv is not None else wi.shape[1]
+                wc = wi[:, :nc]
+                blk = wc.T @ wc - torch.eye(nc, device=wc.device)
+                entries.append(blk.reshape(-1))
+            h = torch.cat(entries).unsqueeze(1) / self.ortho_normalization  # (sum_i n_climate_i^2, 1)
         else:
             h = torch.as_tensor([0.0])
 

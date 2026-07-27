@@ -1557,7 +1557,7 @@ class SavarPlotter(Plotter):
                 n_climate = getattr(inner, "n_climate_latents", inner.d_z)
                 y_target = y_b[:, 0]
                 _z, q_mu_y, _q_std = inner.encode(x_b, y_target, y_co2=y_co2_b, y_aerosol=y_aer_b)
-                z_w_target = q_mu_y[:, 0, :n_climate]
+                z_w_target = q_mu_y[:, :n_climate]  # q_mu_y is flat (b, n_total); var 0 (SLP) starts at offset 0
                 # PrecipHead returns 4-tuple since v2: (z_p, pr_pred_or_mu, k_or_none, loss_or_none).
                 # In legacy Gaussian mode k and loss are None and pr_pred_or_mu is the raw
                 # prediction; in v2 Gamma mode pr_pred_or_mu is mu = softplus(...) so we plot
@@ -1731,15 +1731,18 @@ class SavarPlotter(Plotter):
                 blocks = getattr(self, "_var_blocks", None)
                 gt_temp_modes = getattr(learner, "gt_temp_modes", None)
                 if blocks and gt_temp_modes is not None and modes_inferred is not None:
-                    d_z = blocks["d_z"]
+                    # The Temp block is the tail of the (ragged) flat axis: it has
+                    # n_temp = d_total - n_climate_model latents (NOT the canonical d_z,
+                    # which would over-index a ragged mask where n_temp < d_z).
+                    n_temp = d_total - n_climate_model
                     inner = getattr(getattr(learner, "model", None), "module", getattr(learner, "model", None))
                     w_dec = inner.autoencoder.get_w_decoder().detach().cpu().numpy()
-                    if w_dec.shape[0] >= 2:  # (d, d_x, d_z)
-                        temp_cols = w_dec[1]  # (d_x, d_z)
+                    if w_dec.shape[0] >= 2 and n_temp > 0:  # (d, d_x, d_z_padded)
+                        temp_cols = w_dec[1][:, :n_temp]  # (d_x, n_temp) — real temp columns only
                         n_t = gt_temp_modes.shape[0]
                         perm, _signs, _mc, _ok = hungarian_align_modes(gt_temp_modes.reshape(n_t, -1), temp_cols.T)
                         matched_t = perm.tolist()
-                        unmatched_t = [c for c in range(d_z) if c not in matched_t]
+                        unmatched_t = [c for c in range(n_temp) if c not in matched_t]
                         temp_perm = matched_t + unmatched_t
                         tail_perm = [n_climate_model + t for t in temp_perm]
                 full_perm = list(climate_perm) + tail_perm
@@ -4095,7 +4098,7 @@ class SavarPlotter(Plotter):
                 n_climate = getattr(inner, "n_climate_latents", inner.d_z)
                 y_target = y_b[:, 0]
                 _z, q_mu_y, _q_std = inner.encode(x_b, y_target, y_co2=y_co2_b, y_aerosol=y_aer_b)
-                z_w_target = q_mu_y[:, 0, :n_climate]
+                z_w_target = q_mu_y[:, :n_climate]  # q_mu_y is flat (b, n_total); var 0 (SLP) starts at offset 0
                 _z_t, temp_pred, _ = inner.temp_head(z_w_target)
                 temp_pred_2d = temp_pred.cpu().numpy().reshape(-1, lat, lon)
                 gt_temp_2d = gt_temp_b.cpu().numpy().reshape(-1, lat, lon)
@@ -4429,7 +4432,7 @@ class SavarPlotter(Plotter):
                 n_climate = getattr(inner, "n_climate_latents", inner.d_z)
                 y_target = y_b[:, 0]
                 _z, q_mu_y, _q_std = inner.encode(x_b, y_target, y_co2=y_co2_b, y_aerosol=y_aer_b)
-                z_w_target = q_mu_y[:, 0, :n_climate]
+                z_w_target = q_mu_y[:, :n_climate]  # q_mu_y is flat (b, n_total); var 0 (SLP) starts at offset 0
                 z_t_target, _, _ = temp_head(z_w_target)
                 _z_p, mu, k, _ = precip_head(z_w_target, z_t=z_t_target, gt_precip=gt_pr_b)
                 mu_np = mu.cpu().numpy()  # (batch, spatial)

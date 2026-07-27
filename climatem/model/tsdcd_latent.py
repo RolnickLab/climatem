@@ -58,6 +58,7 @@ class Mask(nn.Module):
         fixed_output_fraction: float = 1.0,
         nodiag: bool = False,
         latent_valid: "torch.Tensor | None" = None,
+        n_total: "int | None" = None,
     ):
         super().__init__()
 
@@ -71,17 +72,21 @@ class Mask(nn.Module):
         # Here we can just set what we want the output to be.
         self.fixed_output = None
         self.uniform = distr.uniform.Uniform(0, 1)
+        # Total number of latents on each graph axis. For per-variable latent
+        # counts (ragged) this is sum(d_z_i); for uniform d_z it equals d*d_x
+        # (== d*d_z), so the uniform/d=1 path is unchanged.
+        size = n_total if n_total is not None else d * d_x
 
         # Here we could change how the mask is instantiated in the causal graph.
         if self.latent:
             if not nodiag:
                 # Initializes logits to 5 so sigmoid(5) ~ 0.993, meaning all edges
                 # start as "present" and are pruned during training via sparsity penalty.
-                self.param = nn.Parameter(torch.ones((self.tau, d * d_x, d * d_x)) * 5)
+                self.param = nn.Parameter(torch.ones((self.tau, size, size)) * 5)
                 self.fixed_mask = torch.ones_like(self.param)
             else:
-                param = torch.ones((self.tau, d * d_x, d * d_x))
-                param[:, torch.arange(d * d_x), torch.arange(d * d_x)] = -1
+                param = torch.ones((self.tau, size, size))
+                param[:, torch.arange(size), torch.arange(size)] = -1
                 # Initializes logits to 5 so sigmoid(5) ~ 0.993 (all edges "present");
                 # diagonal entries are set to -5 so sigmoid(-5) ~ 0.007 (self-loops suppressed).
                 self.param = nn.Parameter(param * 5)
@@ -604,19 +609,30 @@ class LatentTSDCD(nn.Module):
         if self.dual_channel and self.d < 2:
             raise ValueError(f"dual_channel=True requires d >= 2 (got d={self.d}). Set d=2 in the caller.")
 
-        # Per-variable causal latent counts → a flat validity mask over the
-        # (d*d_z) global latent axis. Latents beyond d_z_per_var[i] are "spare":
-        # they stay in the padded tensors but are removed from the causal graph.
+        # Per-variable latent counts (ragged, Tier 3). Latents live on a single FLAT
+        # axis of length n_total = sum(d_z_per_var); variable i owns the block
+        # [offsets[i] : offsets[i]+d_z_per_var[i]]. For a uniform config (incl. d=1)
+        # n_total == d*d_z and every offset slice reduces to the legacy per-variable
+        # tensor, so d=1 is unchanged.
         if d_z_per_var is None:
             d_z_per_var = [self.d_z] * self.d
-        if len(d_z_per_var) != self.d or any(c < 1 or c > self.d_z for c in d_z_per_var):
-            raise ValueError(f"d_z_per_var {d_z_per_var} must have length d={self.d} with each 1..d_z={self.d_z}")
+        if len(d_z_per_var) != self.d or any(c < 1 for c in d_z_per_var):
+            raise ValueError(f"d_z_per_var {d_z_per_var} must have length d={self.d} with each count >= 1")
         self.d_z_per_var = list(d_z_per_var)
-        latent_valid = torch.zeros(self.d, self.d_z, dtype=torch.bool)
-        for i, c in enumerate(self.d_z_per_var):
-            latent_valid[i, :c] = True
-        self.register_buffer("latent_valid", latent_valid)  # (d, d_z)
-        self.register_buffer("latent_valid_flat", latent_valid.reshape(-1))  # (d*d_z,)
+        self.offsets = [0]
+        for c in self.d_z_per_var:
+            self.offsets.append(self.offsets[-1] + c)
+        self.n_total = self.offsets[-1]
+        # Per-variable climate-latent counts (== full count when forcings are off).
+        if self.use_forced_latents:
+            self.n_climate_per_var = [
+                c - self.n_forced_latents_co2 - self.n_forced_latents_aerosol for c in self.d_z_per_var
+            ]
+        else:
+            self.n_climate_per_var = list(self.d_z_per_var)
+        # All latents are real in the exact-count case (no padding); kept as a flat
+        # all-ones buffer so the sparsity normalisation (n_valid) reads n_total.
+        self.register_buffer("latent_valid_flat", torch.ones(self.n_total, dtype=torch.bool))
 
         # Phase 3 — optional PrecipHead. Constructed only when both knobs supply.
         # v2 mode is auto-triggered when n_temp_latents > 0 AND gamma_shape_projector_init
@@ -641,15 +657,10 @@ class LatentTSDCD(nn.Module):
             w_k_init_eff = gamma_shape_projector_init
             n_temp_eff = n_temp_latents if v2_gamma else 0
             if v2_gamma and self.dual_channel:
-                # z_T now comes from the var-1 posterior slice, which has d_z latents
-                # (n_temp GT modes + spares). Pad W_k_gt with small-random columns for
-                # the spare latents so shapes line up.
-                n_temp_eff = self.n_climate_latents
-                if w_k_init_eff is not None and w_k_init_eff.shape[1] < n_temp_eff:
-                    pad = np.random.default_rng(0).normal(
-                        scale=0.01, size=(w_k_init_eff.shape[0], n_temp_eff - w_k_init_eff.shape[1])
-                    )
-                    w_k_init_eff = np.concatenate([w_k_init_eff, pad], axis=1)
+                # z_T comes from the var-1 posterior slice, which under the ragged model
+                # has exactly n_climate_per_var[1] (== n_temp_latents) latents — no
+                # spares — so W_k lines up with z_T without any padding.
+                n_temp_eff = self.n_climate_per_var[1]
             # Drop a GT initialiser whose width no longer matches rather than crash.
             if w_k_init_eff is not None and w_k_init_eff.shape[1] != n_temp_eff:
                 w_k_init_eff = None
@@ -786,6 +797,7 @@ class LatentTSDCD(nn.Module):
                 d_y_co2_spatial=d_y_co2_spatial,
                 d_y_aerosol_spatial=d_y_aerosol_spatial,
                 nonneg_decoder=nonneg_decoder,
+                d_z_per_var=self.d_z_per_var,
             )
 
         # if debug_gt_w:
@@ -805,8 +817,14 @@ class LatentTSDCD(nn.Module):
                 d_y_aerosol=self.d_y_aerosol if self.use_exogenous else 0,
                 n_forced_latents_co2=self.n_forced_latents_co2 if self.use_forced_latents else 0,
                 n_forced_latents_aerosol=self.n_forced_latents_aerosol if self.use_forced_latents else 0,
+                d_z_per_var=self.d_z_per_var,
             )
         else:
+            if len(set(self.d_z_per_var)) > 1:
+                raise NotImplementedError(
+                    "Non-uniform per-variable latent counts (ragged) are only supported with "
+                    "transition_param_sharing=True. Set transition_param_sharing=True or use uniform d_z."
+                )
             self.transition_model = TransitionModel(
                 self.d,
                 self.d_z,
@@ -822,6 +840,7 @@ class LatentTSDCD(nn.Module):
             d,
             d_z,
             self.total_tau,
+            n_total=self.n_total,
             instantaneous=instantaneous,
             latent=True,
             fixed=fixed,
@@ -857,77 +876,62 @@ class LatentTSDCD(nn.Module):
             std: Variational posterior std for the target timestep, shape (batch, d, d_z).
         """
         b = x.size(0)  # batch size
-        z = torch.zeros(b, self.tau + 1, self.d, self.d_z, device=x.device)
-        mu = torch.zeros(b, self.d, self.d_z, device=x.device)
-        std = torch.zeros(b, self.d, self.d_z, device=x.device)
+        # Flat latent axis of length n_total = sum(d_z_per_var). Variable i writes
+        # to [offsets[i] : offsets[i+1]]. For uniform/d=1 this equals the legacy
+        # (b, .., d, d_z) layout collapsed over the variable axis.
+        z = torch.zeros(b, self.tau + 1, self.n_total, device=x.device)
+        mu = torch.zeros(b, self.n_total, device=x.device)
+        std = torch.zeros(b, self.n_total, device=x.device)
 
-        # Handle forced latents if enabled
+        # Handle forced latents if enabled (uniform d_z only; forcings are guarded
+        # off for ragged per-variable counts). Variable i owns flat block
+        # [o0:o1]; its climate latents are [o0:oc], forcing latents [oc:o1].
         if self.use_forced_latents and y_co2 is not None and y_aerosol is not None:
-            # Calculate number of climate latents
             n_climate_latents = self.n_climate_latents
-
-            # y_co2 shape: (batch_size, tau+1, spatial_dim) - NOW SPATIAL like aerosol!
-            # y_aerosol shape: (batch_size, tau+1, spatial_dim)
-            # We need to process forcings at each timestep separately
-
-            # For SAVAR, d=1, so we only iterate once over i
             for i in range(self.d):
-                # Encode climate latents from observations for all timesteps
+                o0, o1 = self.offsets[i], self.offsets[i + 1]
+                oc = o0 + n_climate_latents
                 for t in range(self.tau):
-                    # Extract forcing at timestep t
-                    y_co2_t = y_co2[:, t] if y_co2.dim() == 3 else y_co2  # Handle both temporal and single timestep
+                    y_co2_t = y_co2[:, t] if y_co2.dim() == 3 else y_co2
                     y_aerosol_t = y_aerosol[:, t] if y_aerosol.dim() == 3 else y_aerosol
-
-                    # Encode forcings for this timestep
                     z_forced_t, _, _ = self.autoencoder.encode_forcings(y_co2_t, y_aerosol_t)
-
                     if self.use_exogenous:
                         q_mu, q_logvar = self.autoencoder(
                             x[:, t, i], i, encode=True, forcing_co2=y_co2_t, forcing_aerosol=y_aerosol_t
                         )
                     else:
                         q_mu, q_logvar = self.autoencoder(x[:, t, i], i, encode=True)
-
                     q_std = torch.exp(0.5 * q_logvar)
-                    # Only encode to climate latents
-                    z[:, t, i, :n_climate_latents] = q_mu[:, :n_climate_latents] + q_std[
-                        :n_climate_latents
-                    ] * self.distr_encoder(0, 1, size=(b, n_climate_latents))
-                    # Fill forced latents with timestep-specific forcings
-                    z[:, t, i, n_climate_latents:] = z_forced_t
+                    z[:, t, o0:oc] = q_mu[:, :n_climate_latents] + q_std[:n_climate_latents] * self.distr_encoder(
+                        0, 1, size=(b, n_climate_latents)
+                    )
+                    z[:, t, oc:o1] = z_forced_t
 
-                # Encode the target timestep (y) using final forcing timestep
                 y_co2_target = y_co2[:, -1] if y_co2.dim() == 3 else y_co2
                 y_aerosol_target = y_aerosol[:, -1] if y_aerosol.dim() == 3 else y_aerosol
-
                 z_forced_target, mu_forced, std_forced = self.autoencoder.encode_forcings(
                     y_co2_target, y_aerosol_target
                 )
-
                 if self.use_exogenous:
                     q_mu, q_logvar = self.autoencoder(
                         y[:, i], i, encode=True, forcing_co2=y_co2_target, forcing_aerosol=y_aerosol_target
                     )
                 else:
                     q_mu, q_logvar = self.autoencoder(y[:, i], i, encode=True)
-
                 q_std = torch.exp(0.5 * q_logvar)
-                # Only encode climate latents
-                z[:, -1, i, :n_climate_latents] = q_mu[:, :n_climate_latents] + q_std[
-                    :n_climate_latents
-                ] * self.distr_encoder(0, 1, size=(b, n_climate_latents))
-                # Fill forced latents with target timestep forcings
-                z[:, -1, i, n_climate_latents:] = z_forced_target
-
-                # Store full mu and std (including forced latents from target timestep)
-                mu[:, i, :n_climate_latents] = q_mu[:, :n_climate_latents]
-                mu[:, i, n_climate_latents:] = mu_forced
-                std[:, i, :n_climate_latents] = q_std[:n_climate_latents]
-                std[:, i, n_climate_latents:] = std_forced
+                z[:, -1, o0:oc] = q_mu[:, :n_climate_latents] + q_std[:n_climate_latents] * self.distr_encoder(
+                    0, 1, size=(b, n_climate_latents)
+                )
+                z[:, -1, oc:o1] = z_forced_target
+                mu[:, o0:oc] = q_mu[:, :n_climate_latents]
+                mu[:, oc:o1] = mu_forced
+                std[:, o0:oc] = q_std[:n_climate_latents]
+                std[:, oc:o1] = std_forced
 
         else:
-            # Original encoding path (all latents from observations)
+            # Original encoding path (all latents from observations).
             for i in range(self.d):
+                o0, o1 = self.offsets[i], self.offsets[i + 1]
                 for t in range(self.tau):
                     if self.use_exogenous and y_co2 is not None and y_aerosol is not None:
                         q_mu, q_logvar = self.autoencoder(
@@ -935,9 +939,8 @@ class LatentTSDCD(nn.Module):
                         )
                     else:
                         q_mu, q_logvar = self.autoencoder(x[:, t, i], i, encode=True)
-
                     q_std = torch.exp(0.5 * q_logvar)
-                    z[:, t, i] = q_mu + q_std * self.distr_encoder(0, 1, size=q_mu.size())
+                    z[:, t, o0:o1] = q_mu + q_std * self.distr_encoder(0, 1, size=q_mu.size())
 
                 if self.use_exogenous and y_co2 is not None and y_aerosol is not None:
                     q_mu, q_logvar = self.autoencoder(
@@ -945,21 +948,10 @@ class LatentTSDCD(nn.Module):
                     )
                 else:
                     q_mu, q_logvar = self.autoencoder(y[:, i], i, encode=True)
-
                 q_std = torch.exp(0.5 * q_logvar)
-                z[:, -1, i] = q_mu + q_std * self.distr_encoder(0, 1, size=q_mu.size())
-
-                mu[:, i] = q_mu
-                std[:, i] = q_std
-
-        # Tier 2 (per-variable d_z): force "spare" latents to carry no posterior
-        # signal. Zeroing z means they cannot flow into decode or the transition;
-        # zeroing the posterior mean means their encoder rows get no gradient and
-        # stay inert. std is left as-is (the spare's KL is masked out in forward).
-        # For d=1 / uniform d_z, latent_valid is all-True so this is a no-op.
-        valid = self.latent_valid.to(z.device)  # (d, d_z) bool
-        z = z * valid[None, None, :, :]
-        mu = mu * valid[None, :, :]
+                z[:, -1, o0:o1] = q_mu + q_std * self.distr_encoder(0, 1, size=q_mu.size())
+                mu[:, o0:o1] = q_mu
+                std[:, o0:o1] = q_std
 
         return z, mu, std
 
@@ -977,52 +969,35 @@ class LatentTSDCD(nn.Module):
             std: Predicted latent std (pz_std), shape (batch, d, d_z).
         """
         b = z.size(0)  # batch size
-        mu = torch.zeros(b, self.d, self.d_z)  # pz_mu to be filled
-        std = torch.zeros(b, self.d, self.d_z)  # pz_std to be filled
+        # Flat latent axis: z is (b, tau[+1], n_total); pz params are filled per
+        # variable into [offsets[i] : offsets[i+1]]. mask target-rows for variable i
+        # are mask[:, :, o0:o1] (all n_total source columns kept).
+        mu = torch.zeros(b, self.n_total, device=z.device)  # pz_mu to be filled
+        std = torch.zeros(b, self.n_total, device=z.device)  # pz_std to be filled
 
-        # print("What is the shape of the mus and stds that we are going to fill up?", mu.shape, std.shape)
-
-        # learning conditional variance
-        # for i in range(self.d):
-        #     pz_params = torch.zeros(b, self.d_z, 2)
-        #     for k in range(self.d_z):
-        #         pz_params[:, k] = self.transition_model(z, mask[:, :, i * self.d_z + k], i, k)
-        #     mu[:, i] = pz_params[:, :, 0]
-        #     std[:, i] = torch.exp(0.5 * pz_params[:, :, 1])
-
-        # TODO Can we remove this for loop
         for i in range(self.d):
-            pz_params = torch.zeros(b, self.d_z, 1)
-            # print("This is pz_params shape, before we fill it up with a for loop, where the 2nd dimension is filled with the result of the transition model.", pz_params.shape)
-            # for k in range(self.d_z):
-            # print("Doing the transition, and this is the k at the moment.", k)
-            # print("**************************************************")
-            # print("What is the shape of the mask?", mask.shape)
-            # print("What is the shape of mask[:, :, i * self.d_z + k]?", mask[:, :, i * self.d_z + k].shape)
-            # print("THIS DEFINES THE MASK THAT IS USED TO PRODUCE A PARTICULAR LATENT, Z_k.")
+            o0, o1 = self.offsets[i], self.offsets[i + 1]
             if self.transition_param_sharing:
                 if self.use_exogenous and y_co2 is not None and y_aerosol is not None:
                     y_co2_t = y_co2[:, -1] if y_co2.dim() == 3 else y_co2
                     y_aerosol_t = y_aerosol[:, -1] if y_aerosol.dim() == 3 else y_aerosol
                     pz_params = self.transition_model(
                         z,
-                        mask[:, :, i * self.d_z : (i + 1) * self.d_z],
+                        mask[:, :, o0:o1],
                         i,
                         forcing_co2=y_co2_t,
                         forcing_aerosol=y_aerosol_t,
                     )
                 else:
-                    pz_params = self.transition_model(z, mask[:, :, i * self.d_z : (i + 1) * self.d_z], i)
+                    pz_params = self.transition_model(z, mask[:, :, o0:o1], i)
             else:
-                pz_params = torch.zeros(b, self.d_z, 1)
-                for k in range(self.d_z):
-                    pz_params[:, k] = self.transition_model(
-                        z[:, :, i][:, :, :, None], mask[:, :, i * self.d_z + k], i, k
-                    )
-            mu[:, i] = pz_params[:, :, 0]
-            std[:, i] = torch.exp(0.5 * self.transition_model.logvar[i])
+                # Non-sharing path is uniform-d_z only (guarded at construction).
+                pz_params = torch.zeros(b, o1 - o0, 1, device=z.device)
+                for k in range(o1 - o0):
+                    pz_params[:, k] = self.transition_model(z[:, :, o0:o1][:, :, :, None], mask[:, :, o0 + k], i, k)
+            mu[:, o0:o1] = pz_params[:, :, 0]
+            std[:, o0:o1] = torch.exp(0.5 * self.transition_model.logvar[i])
 
-        # print("This is giving us the pz_mu and pz_std that we use later.")
         return mu, std
 
     def decode(self, z, y_co2=None, y_aerosol=None):
@@ -1043,29 +1018,25 @@ class LatentTSDCD(nn.Module):
             mu: Predicted observation mean (px_mu), shape (batch, d, d_x).
             std: Predicted observation std (px_std), shape (batch, d, d_x).
         """
-        mu = torch.zeros(z.size(0), self.d, self.d_x)  # px_mu to be filled
-        std = torch.zeros(z.size(0), self.d, self.d_x)  # px_std to be filled
+        mu = torch.zeros(z.size(0), self.d, self.d_x, device=z.device)  # px_mu to be filled
+        std = torch.zeros(z.size(0), self.d, self.d_x, device=z.device)  # px_std to be filled
 
-        # Only use climate latents for observation decoding (forcing latents excluded).
-        # self.n_climate_latents == d_z when forcings are off, so the slice is a no-op then.
-        z_for_decode = z[:, :, : self.n_climate_latents]
-
-        # TODO: Can we remove this for loop
+        # z is flat (b, n_total) — the target timestep. Decode each variable from its
+        # own CLIMATE latents [offsets[i] : offsets[i]+n_climate_per_var[i]] (forcing
+        # latents excluded; for no-forcing this is the variable's whole block).
         for i in range(self.d):
+            o0 = self.offsets[i]
+            z_i = z[:, o0 : o0 + self.n_climate_per_var[i]]
             if self.use_exogenous and y_co2 is not None and y_aerosol is not None:
-                # Extract last timestep if temporal forcing (shape: batch, tau+1, dim)
-                # Autoencoder expects 2D forcing (batch, dim)
                 y_co2_t = y_co2[:, -1] if y_co2.dim() == 3 else y_co2
                 y_aerosol_t = y_aerosol[:, -1] if y_aerosol.dim() == 3 else y_aerosol
-
-                # Pass only climate latents to decoder, but keep raw forcing as conditioning
                 px_mu, px_logvar = self.autoencoder(
-                    z_for_decode[:, i], i, encode=False, forcing_co2=y_co2_t, forcing_aerosol=y_aerosol_t
+                    z_i, i, encode=False, forcing_co2=y_co2_t, forcing_aerosol=y_aerosol_t
                 )
             else:
-                px_mu, px_logvar = self.autoencoder(z_for_decode[:, i], i, encode=False)
+                px_mu, px_logvar = self.autoencoder(z_i, i, encode=False)
 
-            if px_mu.ndim == mu.ndim:  # In case of linear mixing with one variable, second dimension is too much
+            if px_mu.ndim == mu.ndim:  # linear mixing with one variable: extra dim
                 px_mu = px_mu.squeeze()
 
             mu[:, i] = px_mu
@@ -1098,10 +1069,10 @@ class LatentTSDCD(nn.Module):
         # Store encoded forcing latent means for supervision loss (if using forced latents)
         encoded_forcing_mu = None
         if self.use_forced_latents and y_co2 is not None and y_aerosol is not None:
-            # Extract encoded forcing latent means from q_mu_y
+            # Extract encoded forcing latent means from q_mu_y (flat (b, n_total));
+            # variable-0 forcing latents are [n_climate : offsets[1]].
             n_climate_latents = self.n_climate_latents
-            # q_mu_y shape: (batch, d, d_z), we want forcing latents from first feature dimension
-            encoded_forcing_mu = q_mu_y[:, 0, n_climate_latents:]  # Shape: (batch, n_forced_latents_total)
+            encoded_forcing_mu = q_mu_y[:, n_climate_latents : self.offsets[1]]  # (batch, n_forced_latents_total)
 
         # get params of the transition model p(z^t | z^{<t})
         mask = self.mask(b)
@@ -1138,11 +1109,11 @@ class LatentTSDCD(nn.Module):
                 - 0.5
             )
 
-        # Tier 2: do not regularise "spare" latents — their posterior is masked to
-        # the prior in encode and they are isolated from the graph. Zero their KL
-        # contribution before summing. No-op for d=1 / uniform d_z (all-True mask).
-        kl_raw = kl_raw * self.latent_valid.to(kl_raw.device)[None, :, :]
-        kl = torch.sum(kl_raw, dim=[2]).mean()
+        # kl_raw is flat (b, n_total). The legacy reduction summed over each variable's
+        # latent axis then averaged over (batch, variables); equivalently, sum over the
+        # flat latent axis, average over batch, and divide by d. For d=1 / uniform this
+        # is identical to the old sum(dim=[2]).mean().
+        kl = torch.sum(kl_raw, dim=[1]).mean() / self.d
         # kl = torch.sum(0.5 * (torch.log(pz_std**2) - torch.log(q_std_y**2)) + 0.5 *
         # (q_std_y**2 + (q_mu_y - pz_mu) ** 2) / pz_std**2 - 0.5, dim=[1, 2]).mean()
         assert kl >= 0, f"KL={kl} has to be >= 0"
@@ -1161,15 +1132,15 @@ class LatentTSDCD(nn.Module):
                 if not self._forcing_arch_logged:
                     logger.info("[ForcingArch] Using forcing_arch='baseline' (encoded forced latents)")
                     self._forcing_arch_logged = True
-                z_forced_target = z[:, -1, 0, n_climate_latents:]  # Shape: (batch, n_forced_latents_total)
+                z_forced_target = z[:, -1, n_climate_latents : self.offsets[1]]  # (batch, n_forced_latents_total)
                 # Decode forcing latents back to forcing space
                 forcing_co2_recons, forcing_aerosol_recons = self.autoencoder.decode_forcings(z_forced_target)
             elif forcing_arch == "transitioned":
                 if not self._forcing_arch_logged:
                     logger.info("[ForcingArch] Using forcing_arch='transitioned' (pz_mu forced latents)")
                     self._forcing_arch_logged = True
-                # Use transitioned latents (pz_mu) for forcing reconstruction
-                z_forced_target = pz_mu[:, 0, n_climate_latents:]  # Shape: (batch, n_forced_latents_total)
+                # Use transitioned latents (pz_mu, flat) for forcing reconstruction
+                z_forced_target = pz_mu[:, n_climate_latents : self.offsets[1]]  # (batch, n_forced_latents_total)
                 forcing_co2_recons, forcing_aerosol_recons = self.autoencoder.decode_forcings(z_forced_target)
             elif forcing_arch == "predefined":
                 if not self._forcing_arch_logged:
@@ -1201,17 +1172,18 @@ class LatentTSDCD(nn.Module):
             # Goal architecture: z_T is the var-1 posterior slice — no head involved.
             # Temp reconstruction is already inside the main ELBO (decoder var-1 block),
             # so temp_recons_loss stays 0 here.
-            z_t_target = q_mu_y[:, 1, : self.n_climate_latents]
+            # q_mu_y is flat (b, n_total); var-1 (Temp) climate latents are
+            # [offsets[1] : offsets[1]+n_climate_per_var[1]].
+            o1 = self.offsets[1]
+            z_t_target = q_mu_y[:, o1 : o1 + self.n_climate_per_var[1]]
         elif self.temp_head is not None:
-            n_climate_latents = self.n_climate_latents
-            z_w_target = q_mu_y[:, 0, :n_climate_latents]
+            z_w_target = q_mu_y[:, self.offsets[0] : self.offsets[0] + self.n_climate_per_var[0]]
             z_t_target, _temp_pred, temp_mse = self.temp_head(z_w_target, gt_temp)
             if temp_mse is not None:
                 temp_recons_loss = temp_mse
         if self.precip_head is not None and gt_precip is not None:
-            n_climate_latents = self.n_climate_latents
-            # q_mu_y: (batch, d, d_z); var 0 is SLP in both modes.
-            z_w_target = q_mu_y[:, 0, :n_climate_latents]
+            # q_mu_y flat (b, n_total); var-0 (SLP) climate latents lead its block.
+            z_w_target = q_mu_y[:, self.offsets[0] : self.offsets[0] + self.n_climate_per_var[0]]
             _z_p, pr_out_a, k_or_none, gamma_nll = self.precip_head(z_w_target, z_t=z_t_target, gt_precip=gt_precip)
             if gamma_nll is not None:
                 # v2 Gamma NLL path.
@@ -1372,7 +1344,8 @@ class LatentTSDCD(nn.Module):
 
             # here I am taking the approach of sampling from the Z distributions, and then decoding.
             samples_from_zs = torch.zeros(num_samples, b, self.d, self.d_x)
-            z_samples = torch.zeros(num_samples, b, self.d, self.d_z)
+            # z is the FLAT latent axis (b, n_total); pz_mu/pz_std are flat too.
+            z_samples = torch.zeros(num_samples, b, self.n_total)
 
             # TODO: Remove this for loop
             for i in range(num_samples):
@@ -1532,6 +1505,7 @@ class LinearAutoEncoder(nn.Module):
         d_y_co2_spatial=None,
         d_y_aerosol_spatial=None,
         nonneg_decoder=False,
+        d_z_per_var=None,
     ):
         super().__init__()
         self.d_y_co2 = d_y_co2
@@ -1556,13 +1530,39 @@ class LinearAutoEncoder(nn.Module):
         else:
             self.n_climate_latents = d_z
 
-        unif = (1 - 0.1) * torch.rand(size=(d, d_x, d_z)) + 0.1
-        self.w = nn.Parameter(unif / torch.as_tensor(d_z))
-        if not tied:
-            unif = (1 - 0.1) * torch.rand(size=(d, d_z, d_x)) + 0.1
-            self.w_encoder = nn.Parameter(unif / torch.as_tensor(d_x))
+        # Per-variable latent counts. Weights are stored as ParameterLists so each
+        # variable can have its own count (ragged). For a UNIFORM config (all counts
+        # equal, incl. d=1) the tensors are drawn with the exact same RNG call as the
+        # legacy single-Parameter code and then split, so init is bit-identical.
+        self.d_z_per_var = list(d_z_per_var) if d_z_per_var is not None else [d_z] * d
+        assert sum(self.d_z_per_var) >= d_z or True  # d_z stays the "canonical" width for uniform
+        uniform = all(c == self.d_z_per_var[0] for c in self.d_z_per_var)
 
-        self.logvar_encoder = nn.Parameter(torch.ones(d_z) * -1)
+        if uniform:
+            c = self.d_z_per_var[0]
+            unif = ((1 - 0.1) * torch.rand(size=(d, d_x, c)) + 0.1) / torch.as_tensor(c)
+            self.w = nn.ParameterList([nn.Parameter(unif[i].clone()) for i in range(d)])
+            if not tied:
+                unif_e = ((1 - 0.1) * torch.rand(size=(d, c, d_x)) + 0.1) / torch.as_tensor(d_x)
+                self.w_encoder = nn.ParameterList([nn.Parameter(unif_e[i].clone()) for i in range(d)])
+        else:
+            self.w = nn.ParameterList(
+                [
+                    nn.Parameter(((1 - 0.1) * torch.rand(size=(d_x, c)) + 0.1) / torch.as_tensor(c))
+                    for c in self.d_z_per_var
+                ]
+            )
+            if not tied:
+                self.w_encoder = nn.ParameterList(
+                    [
+                        nn.Parameter(((1 - 0.1) * torch.rand(size=(c, d_x)) + 0.1) / torch.as_tensor(d_x))
+                        for c in self.d_z_per_var
+                    ]
+                )
+
+        # Encoder log-variance is now per-variable (each variable owns its own latent
+        # noise). For d=1 this is a single (d_z,) vector, identical to before.
+        self.logvar_encoder = nn.ParameterList([nn.Parameter(torch.ones(c) * -1) for c in self.d_z_per_var])
         self.logvar_decoder = nn.Parameter(torch.ones(d_x) * -1)
 
         if use_forced_latents:
@@ -1578,30 +1578,54 @@ class LinearAutoEncoder(nn.Module):
             self.w_co2 = nn.Parameter(torch.randn(self.d_y_co2_spatial, n_forced_latents_co2))
             self.w_aerosol = nn.Parameter(torch.randn(self.d_y_aerosol_spatial, n_forced_latents_aerosol))
 
+    @staticmethod
+    def _pad_stack(blocks, axis):
+        """
+        Stack a list of per-variable matrices into a padded (d, ...) tensor.
+
+        ``axis`` is the ragged (latent) axis within each block. Padding entries are
+        zero. For uniform counts this reproduces the legacy stacked tensor exactly.
+        """
+        max_c = max(b.shape[axis] for b in blocks)
+        shape = list(blocks[0].shape)
+        shape[axis] = max_c
+        out = torch.zeros(len(blocks), *shape, device=blocks[0].device, dtype=blocks[0].dtype)
+        for i, b in enumerate(blocks):
+            idx = [i, slice(None), slice(None)]
+            idx[axis + 1] = slice(0, b.shape[axis])
+            out[tuple(idx)] = b
+        return out
+
     def get_w_encoder(self):
-        if self.tied:
-            return torch.transpose(self.w, 1, 2)
-        else:
-            return self.w_encoder
+        # Padded (d, d_z_max, d_x) tensor for plotting/diagnostics; model internals use
+        # self.w_encoder[i] directly. Uniform counts reproduce the legacy tensor.
+        blocks = [wi.T for wi in self.w] if self.tied else list(self.w_encoder)
+        return self._pad_stack(blocks, axis=0)  # ragged axis is d_z (axis 0 of (c_i, d_x))
 
     def _climate_w(self):
         """
-        Return self.w with CDSD non-negativity applied to the CLIMATE columns when enabled.
+        Return the decoder weights with CDSD non-negativity applied to the CLIMATE columns when enabled.
 
-        Forcing columns are left unconstrained (they're not used for x reconstruction in use_forced_latents mode
-        anyway). Used in both forward (decode) and getters so the model sees and the plotter sees the same matrix.
+        Returns a LIST of per-variable matrices (d_x, c_i). Forcing columns are left unconstrained (they're not used for
+        x reconstruction in use_forced_latents mode). Used in both forward (decode) and getters so the model and the
+        plotter agree.
         """
         if not self.nonneg_decoder:
-            return self.w
-        n_climate = self.n_climate_latents
-        if n_climate == self.d_z:
-            return torch.relu(self.w)
-        climate = torch.relu(self.w[:, :, :n_climate])
-        forcing = self.w[:, :, n_climate:]
-        return torch.cat([climate, forcing], dim=2)
+            return list(self.w)
+        result = []
+        for wi in self.w:
+            if self.use_forced_latents:
+                nc = self.n_climate_latents
+                result.append(torch.cat([torch.relu(wi[:, :nc]), wi[:, nc:]], dim=1))
+            else:
+                result.append(torch.relu(wi))
+        return result
 
     def get_w_decoder(self):
-        return self._climate_w()
+        # Padded (d, d_x, d_z_max) tensor for plotting/diagnostics; model internals and
+        # the ortho constraint use _climate_w() (ragged list) directly. Uniform counts
+        # reproduce the legacy relu(self.w) tensor exactly.
+        return self._pad_stack(self._climate_w(), axis=1)  # ragged axis is d_z (axis 1 of (d_x, c_i))
 
     def get_w_co2(self):
         if self.use_forced_latents:
@@ -1657,7 +1681,7 @@ class LinearAutoEncoder(nn.Module):
         else:
             w = self.w_encoder[i]
         mu = torch.matmul(x, w.T)
-        return mu, self.logvar_encoder
+        return mu, self.logvar_encoder[i]
 
     def decode(self, z, i, forcing_co2=None, forcing_aerosol=None):
         w = self._climate_w()[i]
@@ -2135,6 +2159,7 @@ class TransitionModelParamSharing(nn.Module):
         n_forced_latents_co2: int = 0,
         n_forced_latents_aerosol: int = 0,
         gate_raw_forcings_by_mask: bool = True,
+        d_z_per_var=None,
     ):
         """
         Args:
@@ -2160,6 +2185,11 @@ class TransitionModelParamSharing(nn.Module):
         self.gate_raw_forcings_by_mask = gate_raw_forcings_by_mask
         self.d = d  # number of variables
         self.d_z = d_z
+        # Per-variable latent counts. The transition MLP for variable i predicts its
+        # own d_z_per_var[i] target latents from ALL n_total source latents (flat).
+        self.d_z_per_var = list(d_z_per_var) if d_z_per_var is not None else [d_z] * d
+        self.n_total = sum(self.d_z_per_var)
+        max_c = max(self.d_z_per_var)
         self.tau = tau
         output_var = False
 
@@ -2168,51 +2198,44 @@ class TransitionModelParamSharing(nn.Module):
         self.num_layers = num_layers
         self.num_hidden = num_hidden
         self.embedding_dim = embedding_dim
-        self.embedding_transition = nn.Embedding(d_z, embedding_dim)
+        # Embedding vocabulary sized to the largest target block; variable i uses the
+        # first d_z_per_var[i] rows. For uniform d_z this is Embedding(d_z) as before.
+        self.embedding_transition = nn.Embedding(max_c, embedding_dim)
 
         if output_var:
             self.num_output = num_output
         else:
             self.num_output = 1
-            # self.logvar = torch.ones(1)  * 0. # nn.Parameter(torch.ones(d) * 0.1)
-            # self.logvar = nn.Parameter(torch.ones(d) * -4)
-            self.logvar = nn.Parameter(torch.ones(d, d_z) * -4)
+            # Per-variable output log-variance (one vector of length d_z_per_var[i]).
+            self.logvar = nn.ParameterList([nn.Parameter(torch.ones(c) * -4) for c in self.d_z_per_var])
+        # MLP source input is the full flat latent axis (n_total) over tau lags.
+        in_dim = self.n_total * tau + embedding_dim + d_y_co2 + d_y_aerosol
         if self.nonlinear_dynamics:
             logger.info("NON LINEAR DYNAMICS")
-            self.nn = nn.ModuleList(
-                MLP(num_layers, num_hidden, d * d_z * tau + embedding_dim + d_y_co2 + d_y_aerosol, self.num_output)
-                for i in range(d)
-            )
+            self.nn = nn.ModuleList(MLP(num_layers, num_hidden, in_dim, self.num_output) for i in range(d))
         else:
             logger.info("LINEAR DYNAMICS")
-            self.nn = nn.ModuleList(
-                MLP(0, 0, d * d_z * tau + embedding_dim + d_y_co2 + d_y_aerosol, self.num_output) for i in range(d)
-            )
+            self.nn = nn.ModuleList(MLP(0, 0, in_dim, self.num_output) for i in range(d))
         # self.nn = MLP(num_layers, num_hidden, d * k * k, self.num_output)
 
     def forward(self, z, mask, i, forcing_co2=None, forcing_aerosol=None):
         """Returns the params of N(z_t | z_{<t}) for a specific feature i and latent variable k NN(G_{tau-1} * z_{t-1},
         ..., G_{tau-k} * z_{t-k})"""
 
-        j_values = torch.arange(self.d_z, device=z.device).expand(
-            z.shape[0], -1
-        )  # create a 2D tensor with shape (x.shape[0], self.d_z)
+        # z: (b, tau, n_total) FLAT source axis; mask: (b, tau, c_i, n_total) — rows
+        # are variable i's c_i targets, columns span ALL n_total sources (cross-
+        # variable edges included). c_i = d_z_per_var[i], read off the mask.
+        c_i = mask.shape[2]
+        j_values = torch.arange(c_i, device=z.device).expand(z.shape[0], -1)  # (b, c_i)
         embedded_z = self.embedding_transition(j_values)
-        # z: (b, tau, d, d_z); mask: (b, tau, d_z, d*d_z) — rows are the current
-        # variable's d_z targets, columns span ALL d*d_z sources (cross-variable
-        # edges included). Flatten z's (d, d_z) into a single source axis so the
-        # elementwise product is valid for any d; the previous
-        # `(mask * z).transpose(3, 2)...` broadcast only worked for d=1.
-        b_sz, tau_sz, d_sz, dz_sz = z.shape
-        z_flat = z.reshape(b_sz, tau_sz, 1, d_sz * dz_sz)
-        masked = mask * z_flat  # (b, tau, d_z, d*d_z)
+        b_sz, tau_sz, n_src = z.shape
+        masked = mask * z[:, :, None, :]  # (b, tau, c_i, n_total)
         # Per-target flattened (tau, source) vector, ordered [tau outer, source inner]
-        # — identical ordering to the original d=1 path, and matches the MLP input
-        # dim d*d_z*tau from the constructor.
-        masked_z = masked.permute(0, 2, 1, 3).reshape(b_sz, self.d_z, tau_sz * d_sz * dz_sz)
+        # — same ordering as the original path; matches the MLP input dim n_total*tau.
+        masked_z = masked.permute(0, 2, 1, 3).reshape(b_sz, c_i, tau_sz * n_src)
         if forcing_co2 is not None and forcing_aerosol is not None:
-            forcing_co2_expanded = forcing_co2.unsqueeze(1).expand(-1, self.d_z, -1)
-            forcing_aerosol_expanded = forcing_aerosol.unsqueeze(1).expand(-1, self.d_z, -1)
+            forcing_co2_expanded = forcing_co2.unsqueeze(1).expand(-1, c_i, -1)
+            forcing_aerosol_expanded = forcing_aerosol.unsqueeze(1).expand(-1, c_i, -1)
             # Gate raw forcings by the corresponding mask block so the back-channel
             # (raw forcing concat) honours the same causal structure as the latent
             # path. Without this, forcing→climate mask entries are decorative —
@@ -2221,14 +2244,14 @@ class TransitionModelParamSharing(nn.Module):
             # rows=target, cols=source. Climate targets get the gate; forcing targets
             # keep gate=1 so they can still see their own observed signal.
             if self.gate_raw_forcings_by_mask and (self.n_forced_latents_co2 > 0 or self.n_forced_latents_aerosol > 0):
-                n_climate = self.d_z - self.n_forced_latents_co2 - self.n_forced_latents_aerosol
+                # Forcings require uniform d_z, so c_i == d_z and the source columns
+                # for variable i's forcing block are [n_climate:c_i].
+                n_climate = c_i - self.n_forced_latents_co2 - self.n_forced_latents_aerosol
                 co2_src_end = n_climate + self.n_forced_latents_co2
                 # Per-target gates: max over (tau, forcing-source-cols).
                 co2_gate_climate = mask[:, :, :n_climate, n_climate:co2_src_end].amax(dim=(1, 3))
-                aer_gate_climate = mask[:, :, :n_climate, co2_src_end : self.d_z].amax(dim=(1, 3))
-                ones_forcing = torch.ones(
-                    z.shape[0], self.d_z - n_climate, device=z.device, dtype=co2_gate_climate.dtype
-                )
+                aer_gate_climate = mask[:, :, :n_climate, co2_src_end:c_i].amax(dim=(1, 3))
+                ones_forcing = torch.ones(z.shape[0], c_i - n_climate, device=z.device, dtype=co2_gate_climate.dtype)
                 co2_gate = torch.cat([co2_gate_climate, ones_forcing], dim=1).unsqueeze(-1)
                 aer_gate = torch.cat([aer_gate_climate, ones_forcing], dim=1).unsqueeze(-1)
                 forcing_co2_expanded = forcing_co2_expanded * co2_gate

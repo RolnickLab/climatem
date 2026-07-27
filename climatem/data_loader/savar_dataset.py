@@ -730,8 +730,9 @@ class SavarDataset(torch.utils.data.Dataset):
         Extend the SLP-only GT adjacency to the joint dual-channel graph.
 
         gt_adj_slp is the LAG-REVERSED (tau, B, B) binary SLP adjacency from
-        ``extract_adjacency_matrix(...)[::-1]``. The joint graph is (tau, 2B, 2B)
-        with variable-0 latents first, variable-1 (Temp) latents second:
+        ``extract_adjacency_matrix(...)[::-1]``. The joint graph is
+        (tau, B+n_temp, B+n_temp) with variable-0 latents first, variable-1 (Temp)
+        latents second (ragged: no padding between the blocks):
 
           * [0:B, 0:B]     — SLP graph, copied as-is (all lags)
           * [B:, B:]       — L_TT at lag 1 (Temp AR self-links)
@@ -743,11 +744,12 @@ class SavarDataset(torch.utils.data.Dataset):
         (regenerate with ``temp_slp_lag >= 1`` for dual-channel runs).
         """
         B = gt_adj_slp.shape[1]
-        joint = np.zeros((tau, 2 * B, 2 * B))
-        joint[:, :B, :B] = gt_adj_slp
-
         links = self.gt_temp_link_coeffs
         n_temp = links["L_TT"].shape[0]
+        # Ragged joint graph: SLP block (B) + Temp block (n_temp), matching the model's
+        # flat latent axis n_total = B + n_temp (no padding). Temp latents start at B.
+        joint = np.zeros((tau, B + n_temp, B + n_temp))
+        joint[:, :B, :B] = gt_adj_slp
 
         def _lag_index(lag: int) -> int:
             # extract_adjacency stores lag L at pre-reversal index L-1; gt_adj is
