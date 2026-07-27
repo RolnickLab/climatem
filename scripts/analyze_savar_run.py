@@ -280,6 +280,17 @@ def main():
     state_dict = torch.load(model_path, map_location=device)
     model.load_state_dict(state_dict)
 
+    # This script's autoregressive rollout (_encode_means + the stepping loop) assumes
+    # a uniform latent count per variable ((b, tau, d, d_z) buffers). Ragged per-variable
+    # counts (d_z_per_var not all equal) are not ported here yet — fail clearly instead
+    # of producing a cryptic shape error deep in the rollout.
+    if len(set(getattr(model, "d_z_per_var", [model.d_z]))) > 1:
+        raise NotImplementedError(
+            f"analyze_savar_run rollout is not ported to ragged per-variable latent counts "
+            f"(d_z_per_var={getattr(model, 'd_z_per_var', None)}). Port _encode_means and the "
+            f"rollout stepping loop to the flat (b, n_total) layout first."
+        )
+
     val_batch = next(iter(datamodule.val_dataloader()))
     x_val, y_val = val_batch
     x_val = torch.nan_to_num(x_val).to(device)
