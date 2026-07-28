@@ -151,7 +151,11 @@ class SavarDataset(torch.utils.data.Dataset):
             # silently reused and every downstream metric is measured against the
             # wrong ground truth.
             for _active, _suffix in (
-                (temp_slp_kernel_sigma != 0.35, f"_tks{temp_slp_kernel_sigma}"),
+                # Always tag the kernel width. The previous `!= 0.35` treated the OLD
+                # default as an untagged baseline, so a sigma=0.35 dataset silently reused
+                # the legacy folder name — which made "no _tks0.35 directory exists" look
+                # like the run had never happened.
+                (True, f"_tks{temp_slp_kernel_sigma}"),
                 (temp_link_signed, "_sgn"),
                 (temp_teleconnection_prob, f"_tel{temp_teleconnection_prob}"),
                 (temp_mode_jitter_frac, f"_jit{temp_mode_jitter_frac}"),

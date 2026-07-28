@@ -696,7 +696,11 @@ if __name__ == "__main__":
                 n_ltw = 0
                 for t in range(n_temp):
                     dists = np.linalg.norm(slp_centres - temp_centres[t], axis=1)
-                    w = _gaussian_kernel(dists, DEFAULT_KERNEL_SIGMA_SLP_TO_TEMP) * float(
+                    # Use the CONFIGURED kernel width, not the module default — otherwise
+                    # the budget silently ignores savar_params.temp_slp_kernel_sigma and
+                    # every kernel width gets the same budget, defeating the whole point
+                    # of deriving it from the generator's geometry.
+                    w = _gaussian_kernel(dists, float(savar_params.temp_slp_kernel_sigma)) * float(
                         savar_params.temp_slp_effect_strength
                     )
                     n_ltw += int((w >= DEFAULT_LINK_THRESHOLD).sum())
