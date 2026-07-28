@@ -65,12 +65,12 @@
         "ratio_train": 0.9,
         "lr": 0.001,
         "lr_scheduler_epochs": [
-            10000,
-            20000
+            60000,
+            120000
         ],
         "lr_scheduler_gamma": 1,
-        "max_iteration": 20000,
-        "patience": 5000,
+        "max_iteration": 120000,
+        "patience": 30000,
         "patience_post_thresh": 50,
         "valid_freq": 5
     },
@@ -118,8 +118,8 @@
         "reg_coeff": 0.12801,
         "reg_coeff_connect": 0,
         "schedule_reg": 0,
-        "schedule_ortho": 5000,
-        "schedule_sparsity": 5000,
+        "schedule_ortho": 30000,
+        "schedule_sparsity": 30000,
         "ortho_mu_init": 100000.0,
         "ortho_mu_mult_factor": 1.2,
         "ortho_omega_gamma": 0.01,
@@ -152,7 +152,7 @@
         "min_forcing_decoder_norm": 1.5
     },
     "plot_params": {
-        "plot_freq": 5000,
+        "plot_freq": 10000,
         "plot_through_time": true,
         "print_freq": 1000,
         "savar": true
