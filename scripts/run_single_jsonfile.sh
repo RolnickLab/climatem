@@ -28,7 +28,24 @@ export TORCH_CPP_LOG_LEVEL=INFO
 
 # Optional first argument: path to a config JSON. Defaults to the usual SAVAR config, so
 # `./run_single_jsonfile.sh` behaves exactly as before.
-CONFIG="${1:-$HOME/projects/climatem/configs/single_param_file_savar.json}"
+#
+# main_picabu.py resolves its --config-path as `Path.cwd().parent / "configs" / <arg>`.
+# An ABSOLUTE path works (pathlib drops the left operand), but a relative one like
+# `configs/foo.json` gets doubled into `.../configs/configs/foo.json`. So resolve to an
+# absolute path here and fail early with a clear message instead of inside torchrun.
+REPO="$HOME/projects/climatem"
+CONFIG="${1:-$REPO/configs/single_param_file_savar.json}"
+if [ ! -f "$CONFIG" ]; then
+    for cand in "$REPO/$CONFIG" "$REPO/configs/$(basename "$CONFIG")"; do
+        if [ -f "$cand" ]; then CONFIG="$cand"; break; fi
+    done
+fi
+if [ ! -f "$CONFIG" ]; then
+    echo "ERROR: config not found: ${1:-<default>}" >&2
+    echo "Tried: $CONFIG, $REPO/${1:-}, $REPO/configs/$(basename "${1:-}")" >&2
+    exit 1
+fi
+CONFIG="$(readlink -f "$CONFIG")"
 
 echo "=== calling accelerate with config: $CONFIG"
 
