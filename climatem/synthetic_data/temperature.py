@@ -37,8 +37,47 @@ logger = get_logger(__name__)
 # --- Defaults ---------------------------------------------------------------
 # Kept module-level (not exposed via config) for defaults that we haven't yet
 # needed to ablate. Promote to savarParams if that changes.
-DEFAULT_KERNEL_SIGMA_SLP_TO_TEMP = 0.35  # normalized [0, 1] grid units
+# SLP -> Temp coupling width, in normalized [0, 1] grid units. 0.20 gives each Temp
+# mode its ~4 spatially adjacent SLP drivers. The old 0.35 barely decayed over the
+# domain (mode-centre distances are min 0.24 / median 0.53 / max 0.97), producing a
+# 93%-dense near-complete-bipartite block: almost no causal structure to discover, and
+# Temp latents that are near-copies of the same positive sum of all SLP latents. Same
+# defect, and same fix, as precip_kernel_sigma (0.30 -> 0.18). See PROJECT_STATE.
+DEFAULT_KERNEL_SIGMA_SLP_TO_TEMP = 0.20
 DEFAULT_LINK_THRESHOLD = 0.05  # prune |L_TW| below this
+# Real SLP -> temperature coupling is DIPOLAR: advection warms one flank of a pressure
+# centre and cools the other (positive NAO = mild NW Europe AND cold Greenland). An
+# all-positive L_TW makes every Temp mode a positive sum of its SLP drivers, which is
+# both unphysical and a direct source of Temp-latent collinearity. L_TT off-diagonals
+# already carry random signs; this gives L_TW the same treatment.
+DEFAULT_TEMP_LINK_SIGNED = True
+# Fraction of a Temp mode's NON-adjacent SLP modes that become a long-range
+# "teleconnection" link. A pure distance kernel cannot express ENSO-type remote
+# forcing, which is a real and STRONG feature of the climate system. Magnitudes are
+# drawn from the same range as local links (a teleconnection is a strong remote
+# driver, not a weak one) — a kernel-decayed remote link would sit below the
+# identifiability floor and silently corrupt recall.
+DEFAULT_TEMP_TELECONNECTION_PROB = 0.10
+# Random displacement of each Temp mode centre, as a fraction of comp_size, applied on
+# top of the deterministic half-tile offset. The perfectly regular grid puts every Temp
+# mode exactly equidistant from its 4 nearest SLP modes, so a narrow kernel yields
+# edges of IDENTICAL magnitude — an artifact with no counterpart in real data, where a
+# region has one dominant driver plus weaker secondaries. Jitter breaks the degeneracy
+# and produces a natural magnitude hierarchy. Bounded well below 0.5 so modes stay
+# spatially separable (Hungarian mode-alignment must keep working).
+DEFAULT_TEMP_MODE_JITTER_FRAC = 0.15
+# Magnitude range for ALL L_TW edges (local and teleconnection alike). The kernel decides
+# WHICH edges exist and their relative ORDERING; this range decides their scale.
+#
+# Set from a MEASURED result, not a guess: scripts/measure_edge_identifiability.py on the
+# [9,5] run found recovery of 57%/60% below |coef| 0.222 but 83%/100% above it, i.e. the
+# identifiability floor sits at |coef| ~ 0.222. With the previous natural kernel range
+# (0.146-0.255) roughly half the local edges fell UNDER that floor, so they were labelled
+# ground truth while being undetectable in principle — the exact recall corruption that
+# temperature.py:180-186 warns about. Keeping the low end at 0.25 means every GT edge is
+# fair to score against. NOTE this raises headline recall for reasons unrelated to method
+# quality; the earlier stratified numbers are the honest comparison point.
+DEFAULT_TEMP_LINK_MAGNITUDE_RANGE = (0.25, 0.40)
 DEFAULT_LATENT_NOISE_STD = 0.05
 DEFAULT_OBS_NOISE_SCALE = 0.10
 # Target signal-to-noise ratio (std ratio) of the decoded deterministic Temp
@@ -101,6 +140,7 @@ def build_temp_modes(
     n_per_col: int,
     rng: np.random.Generator,
     mode_offset_frac: float = DEFAULT_TEMP_MODE_OFFSET_FRAC,
+    mode_jitter_frac: float = DEFAULT_TEMP_MODE_JITTER_FRAC,
 ) -> np.ndarray:
     """
     Build W_T spatial templates for temperature modes.
@@ -140,6 +180,19 @@ def build_temp_modes(
         shift_x = int(round(mode_offset_frac * comp_size))
         shift_y = int(round(mode_offset_frac * comp_size))
         modes = np.roll(modes, shift=(shift_x, shift_y), axis=(1, 2))
+
+    # Per-mode random jitter on top of the uniform half-tile offset. The uniform shift
+    # leaves every Temp mode exactly equidistant from its 4 nearest SLP modes, so a
+    # narrow kernel gives edges of identical magnitude — a lattice artifact. Real
+    # regions have one dominant driver plus weaker secondaries; jitter recreates that
+    # hierarchy. Rolled per mode (not per field) so each Temp centre moves independently.
+    if mode_jitter_frac:
+        max_shift = mode_jitter_frac * comp_size
+        for t_idx in range(n_temp_modes):
+            jx = int(round(rng.uniform(-max_shift, max_shift)))
+            jy = int(round(rng.uniform(-max_shift, max_shift)))
+            if jx or jy:
+                modes[t_idx] = np.roll(modes[t_idx], shift=(jx, jy), axis=(0, 1))
     return modes
 
 
@@ -157,6 +210,9 @@ def build_temp_links(
     link_threshold: float = DEFAULT_LINK_THRESHOLD,
     off_diag_prob: float = DEFAULT_TEMP_OFF_DIAG_PROB,
     off_diag_range: Tuple[float, float] = DEFAULT_TEMP_OFF_DIAG_RANGE,
+    link_signed: bool = DEFAULT_TEMP_LINK_SIGNED,
+    teleconnection_prob: float = DEFAULT_TEMP_TELECONNECTION_PROB,
+    magnitude_range: Tuple[float, float] = DEFAULT_TEMP_LINK_MAGNITUDE_RANGE,
 ) -> dict:
     """
     Build the four link matrices for z_T dynamics.
@@ -192,13 +248,57 @@ def build_temp_links(
             if i != j and rng.random() < off_diag_prob:
                 L_TT[i, j] = rng.uniform(*off_diag_range) * rng.choice([-1.0, 1.0])
 
-    # SLP → Temp: kernel-decayed by mode-centre distance
+    # SLP → Temp. Structure mirrors real teleconnections rather than a plain
+    # distance kernel (see module docstring constants):
+    #   * LOCAL links: kernel-decayed by mode-centre distance (advective coupling).
+    #   * TELECONNECTION links: a small fraction of the remaining (non-local) pairs
+    #     get a link regardless of distance, with magnitude drawn from the SAME range
+    #     as local links — ENSO is a strong remote driver. Kernel-decaying it would
+    #     put it below the identifiability floor and corrupt recall.
+    #   * SIGNS: dipolar (advection warms one flank, cools the other).
+    # `provenance` records, per edge, which mechanism produced it, so recovery can be
+    # reported separately for local vs long-range edges instead of blended into one
+    # number that hides whether a method can find remote causation at all.
     L_TW = np.zeros((n_temp, n_slp))
+    provenance = np.full((n_temp, n_slp), "", dtype=object)
+    mag_lo, mag_hi = magnitude_range
     for t in range(n_temp):
         dists = np.linalg.norm(slp_centres - temp_centres[t], axis=1)
         weights = _gaussian_kernel(dists, kernel_sigma) * slp_effect_strength
-        weights[weights < link_threshold] = 0.0
+        is_local = weights >= link_threshold
+        weights[~is_local] = 0.0
         L_TW[t, :] = weights
+        provenance[t, is_local] = "local"
+
+        # Long-range teleconnections drawn from the non-local remainder.
+        remote_idx = np.flatnonzero(~is_local)
+        for j in remote_idx:
+            if rng.random() < teleconnection_prob:
+                L_TW[t, j] = rng.uniform(mag_lo, mag_hi)
+                provenance[t, j] = "teleconnection"
+
+    # Lift LOCAL magnitudes into [mag_lo, mag_hi]. The kernel already chose which edges
+    # exist and how they rank; this affine map only sets their scale, so the spatial
+    # hierarchy (dominant driver + weaker secondaries) is preserved exactly while every
+    # edge clears the measured identifiability floor. Teleconnections are already drawn
+    # from the same range above, so local and remote links are scale-comparable — a
+    # method cannot pick remote edges out by magnitude alone.
+    local_mask = provenance == "local"
+    if local_mask.any():
+        vals = L_TW[local_mask]
+        v_lo, v_hi = vals.min(), vals.max()
+        if v_hi - v_lo < 1e-12:
+            L_TW[local_mask] = mag_hi  # degenerate (all equal) -> no hierarchy to preserve
+        else:
+            L_TW[local_mask] = mag_lo + (vals - v_lo) * (mag_hi - mag_lo) / (v_hi - v_lo)
+
+    if link_signed:
+        # Dipolar signs. Applied after magnitudes so |L_TW| — which is what
+        # extract_adjacency_matrix binarises on — is unchanged: the sign makes the
+        # benchmark harder and more physical WITHOUT moving any edge toward the
+        # detection threshold, so GT adjacency stays exactly as well-defined.
+        signs = rng.choice([-1.0, 1.0], size=L_TW.shape)
+        L_TW = L_TW * signs
 
     # Forcing → Temp: positive coefficients, small jitter across temp modes
     def _forcing_coeffs(n_forc: int, base_strength: float) -> np.ndarray:
@@ -216,6 +316,10 @@ def build_temp_links(
         "L_TW": L_TW,
         "L_TF_co2": L_TF_co2,
         "L_TF_aer": L_TF_aer,
+        # (n_temp, n_slp) of "", "local" or "teleconnection". Saved as a generation
+        # artefact so edge recovery can be reported per class and plotted against true
+        # |coefficient| to locate the identifiability floor empirically.
+        "L_TW_provenance": provenance,
     }
 
 
@@ -370,6 +474,11 @@ def generate_temperature(
     target_snr: float = DEFAULT_TEMP_TARGET_SNR,
     slp_lag: int = 0,
     mode_offset_frac: float = DEFAULT_TEMP_MODE_OFFSET_FRAC,
+    mode_jitter_frac: float = DEFAULT_TEMP_MODE_JITTER_FRAC,
+    kernel_sigma: float = DEFAULT_KERNEL_SIGMA_SLP_TO_TEMP,
+    link_signed: bool = DEFAULT_TEMP_LINK_SIGNED,
+    teleconnection_prob: float = DEFAULT_TEMP_TELECONNECTION_PROB,
+    link_magnitude_range: Tuple[float, float] = DEFAULT_TEMP_LINK_MAGNITUDE_RANGE,
 ) -> dict:
     """
     Build temperature modes/links, compute z_T, decode Temp field, save artefacts.
@@ -402,7 +511,16 @@ def generate_temperature(
     )
 
     # --- Spatial templates for Temp obs ---
-    w_t = build_temp_modes(n_temp_modes, nx, ny, comp_size, n_per_col, rng, mode_offset_frac=mode_offset_frac)
+    w_t = build_temp_modes(
+        n_temp_modes,
+        nx,
+        ny,
+        comp_size,
+        n_per_col,
+        rng,
+        mode_offset_frac=mode_offset_frac,
+        mode_jitter_frac=mode_jitter_frac,
+    )
 
     # --- Mode centres for link building ---
     slp_centres = np.asarray([_grid_slot_centre(idx, n_per_col) for idx in range(n_per_col**2)])[:n_slp]
@@ -419,7 +537,13 @@ def generate_temperature(
         co2_effect_strength=co2_effect_strength,
         aerosol_effect_strength=aerosol_effect_strength,
         rng=rng,
+        kernel_sigma=kernel_sigma,
+        link_signed=link_signed,
+        teleconnection_prob=teleconnection_prob,
+        magnitude_range=link_magnitude_range,
     )
+    _prov = links["L_TW_provenance"]
+    _mag = np.abs(links["L_TW"])[_prov != ""]
     logger.info(
         "[TEMP] links: L_TT %s (diag mean=%.3f), L_TW %s (nonzero=%d), " "L_TF_co2 %s, L_TF_aer %s",
         links["L_TT"].shape,
@@ -428,6 +552,23 @@ def generate_temperature(
         int(np.count_nonzero(links["L_TW"])),
         links["L_TF_co2"].shape,
         links["L_TF_aer"].shape,
+    )
+    # Report the structure explicitly: a dense or weak-tailed L_TW is the failure mode
+    # this design guards against, so make it visible at generation time rather than
+    # discovering it later from an adjacency plot.
+    logger.info(
+        "[TEMP] L_TW structure: %d local + %d teleconnection = %d/%d edges (%.0f%% dense), "
+        "|coef| min=%.3f med=%.3f max=%.3f, signed=%s, sigma=%.2f",
+        int((_prov == "local").sum()),
+        int((_prov == "teleconnection").sum()),
+        _mag.size,
+        _prov.size,
+        100.0 * _mag.size / max(_prov.size, 1),
+        float(_mag.min()) if _mag.size else 0.0,
+        float(np.median(_mag)) if _mag.size else 0.0,
+        float(_mag.max()) if _mag.size else 0.0,
+        link_signed,
+        kernel_sigma,
     )
 
     # --- Project SLP obs onto z_W ---

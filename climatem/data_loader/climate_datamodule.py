@@ -115,6 +115,14 @@ class ClimateDataModule(LightningDataModule):
         n_temp_latents: int = 3,
         temp_slp_lag: int = 0,
         temp_mode_offset_frac: float = 0.5,
+        # L_TW realism knobs — must be declared here (not just forwarded) so
+        # save_hyperparameters() captures them; CausalClimateDataModule reads them off
+        # self.hparams to build the SAVAR cache key and drive generation.
+        temp_slp_kernel_sigma: float = 0.20,
+        temp_link_signed: bool = True,
+        temp_teleconnection_prob: float = 0.10,
+        temp_mode_jitter_frac: float = 0.15,
+        temp_link_magnitude_range: tuple = (0.25, 0.40),
         precip_kernel_sigma: float = 0.18,
         dual_channel_encoder: bool = False,
         temp_ar_diag_range: tuple = (0.5, 0.8),

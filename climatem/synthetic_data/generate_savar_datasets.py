@@ -527,6 +527,11 @@ def generate_save_savar_data(  # noqa: C901
     n_temp_latents=3,
     temp_slp_lag=0,
     temp_mode_offset_frac=0.5,
+    temp_slp_kernel_sigma=0.20,
+    temp_link_signed=True,
+    temp_teleconnection_prob=0.10,
+    temp_mode_jitter_frac=0.15,
+    temp_link_magnitude_range=(0.25, 0.40),
     precip_kernel_sigma=0.18,
     temp_ar_diag_range=(0.5, 0.8),
     temp_slp_effect_strength=0.4,
@@ -993,6 +998,11 @@ def generate_save_savar_data(  # noqa: C901
             gamma_shape_kernel_scale=gamma_shape_kernel_scale,
             slp_lag=temp_slp_lag,
             mode_offset_frac=temp_mode_offset_frac,
+            mode_jitter_frac=temp_mode_jitter_frac,
+            kernel_sigma=temp_slp_kernel_sigma,
+            link_signed=temp_link_signed,
+            teleconnection_prob=temp_teleconnection_prob,
+            link_magnitude_range=temp_link_magnitude_range,
         )
         # Load back z_T and W_k_gt so precip can use the Gamma likelihood.
         z_t_for_precip = np.load(temp_paths["temp_latent"])

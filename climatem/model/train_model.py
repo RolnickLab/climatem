@@ -311,6 +311,7 @@ class TrainingLatent:
             self.optim_params.ortho_min_iter_convergence,
             dim_gamma=(ortho_entries, 1),  # flat per-variable ragged blocks
             valid_freq=self.train_params.valid_freq,
+            mu_max=getattr(self.optim_params, "alm_mu_max", float("inf")),
         )
 
         self.ALM_sparsity = ALM(
@@ -322,6 +323,7 @@ class TrainingLatent:
             self.optim_params.sparsity_min_iter_convergence,
             # dim_gamma=(1,),
             valid_freq=self.train_params.valid_freq,
+            mu_max=getattr(self.optim_params, "alm_mu_max", float("inf")),
         )
 
         if self.instantaneous:
@@ -335,6 +337,7 @@ class TrainingLatent:
                 self.optim_params.acyclic_min_iter_convergence,
                 # dim_gamma=(1,),
                 valid_freq=self.train_params.valid_freq,
+                mu_max=getattr(self.optim_params, "alm_mu_max", float("inf")),
             )
 
         if self.profiler:
@@ -826,12 +829,25 @@ class TrainingLatent:
         # projection of the gradient for w
         if self.model.autoencoder.use_grad_project and not self.no_w_constraint:
             with torch.no_grad():
-                # Project raw decoder weights to nonneg (CDSD). With nonneg_decoder,
-                # relu is applied at decode time and the stored params are left as-is
-                # (matches the prior behaviour where get_w_decoder returned a relu copy,
-                # so clamping it was a no-op). Otherwise clamp each per-variable block.
-                if not getattr(self.model.autoencoder, "nonneg_decoder", False):
-                    for wi in self.model.autoencoder.w:
+                # Project raw decoder weights to nonneg (CDSD projected gradient).
+                # This now ALSO runs for nonneg_decoder: relu-at-decode was replaced by
+                # projection because relu's zero gradient over the negative region made
+                # all-negative columns permanently dead (recon/ortho/utilization all
+                # blocked at relu' = 0 — the [9,5] dead-latent trap). Decode is linear
+                # in w; the clamp keeps it feasible while gradients still reach columns
+                # sitting at 0. Forcing columns (use_forced_latents) stay unconstrained,
+                # matching the old relu-on-climate-columns-only semantics.
+                nonneg = getattr(self.model.autoencoder, "nonneg_decoder", False)
+                for wi in self.model.autoencoder.w:
+                    if nonneg and getattr(self.model.autoencoder, "use_forced_latents", False):
+                        # nonneg_decoder path only: forcing columns stay unconstrained,
+                        # matching the relu-on-climate-columns-only semantics this
+                        # replaced. When nonneg_decoder is False the legacy behaviour
+                        # (clamp every column) is preserved EXACTLY — that flag is set
+                        # only by the SAVAR config, so no other pipeline changes.
+                        nc = self.model.autoencoder.n_climate_latents
+                        wi[:, :nc].clamp_(min=0.0)
+                    else:
                         wi.clamp_(min=0.0)
 
             # assert torch.min(self.model.autoencoder.get_w_decoder()) >= 0.0

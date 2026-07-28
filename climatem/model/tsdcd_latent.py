@@ -1604,22 +1604,19 @@ class LinearAutoEncoder(nn.Module):
 
     def _climate_w(self):
         """
-        Return the decoder weights with CDSD non-negativity applied to the CLIMATE columns when enabled.
+        Return the decoder weights as a LIST of per-variable matrices (d_x, c_i).
 
-        Returns a LIST of per-variable matrices (d_x, c_i). Forcing columns are left unconstrained (they're not used for
-        x reconstruction in use_forced_latents mode). Used in both forward (decode) and getters so the model and the
-        plotter agree.
+        Non-negativity (nonneg_decoder) is enforced by PROJECTION — the train loop clamps the raw climate columns to
+        min=0 after every optimizer step — NOT by relu reparameterisation. relu(raw_w) had an exact-zero gradient over
+        the entire negative region: once a column's raw weights went all-negative, reconstruction, orthogonality, AND
+        the decoder-utilization penalty all lost their gradient through relu' = 0, leaving the latent permanently dead
+        ([9,5] run: SLP 0/5 + Temp 4 dead, their GT modes unrecovered; mu_ortho -> 1e15 could not revive them). With
+        projection the decode is linear in w, so a column at 0 still receives the true gradient and re-activates
+        whenever the loss wants it (an unclaimed mode makes the ortho diagonal -1 an ascent direction). Init is
+        positive, so the first forward is identical to the old relu path; dynamics only differ where a weight would
+        have crossed zero.
         """
-        if not self.nonneg_decoder:
-            return list(self.w)
-        result = []
-        for wi in self.w:
-            if self.use_forced_latents:
-                nc = self.n_climate_latents
-                result.append(torch.cat([torch.relu(wi[:, :nc]), wi[:, nc:]], dim=1))
-            else:
-                result.append(torch.relu(wi))
-        return result
+        return list(self.w)
 
     def get_w_decoder(self):
         # Padded (d, d_x, d_z_max) tensor for plotting/diagnostics; model internals and

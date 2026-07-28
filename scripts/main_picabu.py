@@ -197,6 +197,11 @@ def main(experiment_params, data_params, train_params, model_params, optim_param
             n_temp_latents=savar_params.n_temp_latents,
             temp_slp_lag=savar_params.temp_slp_lag,
             temp_mode_offset_frac=savar_params.temp_mode_offset_frac,
+            temp_slp_kernel_sigma=savar_params.temp_slp_kernel_sigma,
+            temp_link_signed=savar_params.temp_link_signed,
+            temp_teleconnection_prob=savar_params.temp_teleconnection_prob,
+            temp_mode_jitter_frac=savar_params.temp_mode_jitter_frac,
+            temp_link_magnitude_range=savar_params.temp_link_magnitude_range,
             precip_kernel_sigma=savar_params.precip_kernel_sigma,
             dual_channel_encoder=model_params.dual_channel_encoder,
             temp_ar_diag_range=savar_params.temp_ar_diag_range,
@@ -624,32 +629,84 @@ if __name__ == "__main__":
             if not savar_params.is_forced:
                 model_params.use_exogenous = False
             # Sparsity budget: threshold is a FRACTION of the (N^2 * tau) possible
-            # links, where N is the TRUE total latent count. The constraint now
-            # normalises by n_valid^2 * tau (n_valid = sum of per-variable counts),
-            # so N must match. For dual-channel this is n_climate + n_temp = 4 + 3 =
-            # 7 (the spare Temp latent is fixed out of the graph), giving budget 21
-            # against a 21-edge GT — previously d*d_z = 8 gave budget 24 and the
-            # model filled the 3-edge slack with spurious Temp->Temp edges.
+            # links, where N is the TRUE total latent count (the constraint normalises
+            # by n_valid^2 * tau, n_valid = sum of per-variable counts).
+            #
+            # The budget is an EXPECTED-EDGE-COUNT derived from the GENERATOR'S OWN
+            # DESIGN PARAMETERS (difficulty -> prob_edge, off-diagonal probability,
+            # cross-coupling density). It is NOT read off the realised GT adjacency —
+            # that would hand the model the answer's size. It is the density prior a
+            # practitioner sets from how the experiment was configured.
+            #
+            # Why per-block: the old flat "3 per latent" heuristic was calibrated on
+            # SLP-only runs, where every edge is SLP->SLP AR structure. Dual-channel
+            # adds a DENSE SLP->Temp block (kernel-decayed L_TW, ~80% occupied), so the
+            # true density is ~5.4 edges/latent at [9,5], not 3. The flat rule gave a
+            # budget of 42 against ~76 real edges — the model could not represent even
+            # half the graph, and spent its allowance on the strongest (SLP->Temp)
+            # links while being forced to drop SLP->SLP AR structure at t-2..t-5.
+            # Deriving per block makes the budget scale with the shape automatically
+            # (same class of size-dependence bug as the ortho threshold).
+            n_slp = n_climate_latents
+            # SLP->SLP: each mode gets 1 self-loop + Bernoulli(prob_edge) over the
+            # other N-1 (see create_links_coeffs / the difficulty->prob mapping in
+            # generate_savar_datasets.py). Mirrors the generator exactly.
+            prob_edge = {
+                "easy": 0.0,
+                "med_easy": 1.0 / max(n_slp - 1, 1),
+                "med_hard": 2.0 / max(n_slp - 1, 1),
+                "hard": 0.5,
+            }.get(savar_params.difficulty, 2.0 / max(n_slp - 1, 1))
+            expected_edges = n_slp * (1 + prob_edge * (n_slp - 1))
             if model_params.dual_channel_encoder:
-                n_latents_total = n_climate_latents + model_params.n_temp_latents
+                n_temp = model_params.n_temp_latents
+                n_latents_total = n_slp + n_temp
+                # Temp->Temp (L_TT): diagonal AR + Bernoulli(off_diag_prob) off-diagonals.
+                temp_off_diag_prob = 0.25  # DEFAULT_TEMP_OFF_DIAG_PROB in synthetic_data/temperature.py
+                expected_edges += n_temp * (1 + temp_off_diag_prob * (n_temp - 1))
+                # SLP->Temp (L_TW): Gaussian-kernel weights over mode-centre distance,
+                # pruned below link_threshold. Density is GEOMETRY-determined, so we
+                # recompute it with the generator's own kernel and grid-slot centres
+                # rather than hardcoding a fraction (a constant fitted to one shape
+                # would reintroduce the size-dependence this fix removes). Temp centres
+                # are the grid slots displaced by temp_mode_offset_frac, matching
+                # build_temp_modes. Uses only design parameters — never the realised graph.
+                from climatem.synthetic_data.temperature import (
+                    DEFAULT_KERNEL_SIGMA_SLP_TO_TEMP,
+                    DEFAULT_LINK_THRESHOLD,
+                    _gaussian_kernel,
+                    _grid_slot_centre,
+                )
+
+                npc = int(savar_params.n_per_col)
+                slp_centres = np.asarray([_grid_slot_centre(i, npc) for i in range(n_slp)])
+                shift = float(savar_params.temp_mode_offset_frac) / npc
+                temp_centres = np.asarray(
+                    [[(c[0] + shift) % 1.0, (c[1] + shift) % 1.0] for c in (_grid_slot_centre(i, npc) for i in range(n_temp))]
+                )
+                n_ltw = 0
+                for t in range(n_temp):
+                    dists = np.linalg.norm(slp_centres - temp_centres[t], axis=1)
+                    w = _gaussian_kernel(dists, DEFAULT_KERNEL_SIGMA_SLP_TO_TEMP) * float(
+                        savar_params.temp_slp_effect_strength
+                    )
+                    n_ltw += int((w >= DEFAULT_LINK_THRESHOLD).sum())
+                expected_edges += n_ltw
             else:
                 n_latents_total = experiment_params.d_z
-            if savar_params.difficulty == "easy":
-                optim_params.sparsity_upper_threshold = 1 / (
-                    n_latents_total * experiment_params.tau
-                )  # expected N out of N^2*tau total links
-            if savar_params.difficulty == "med_easy":
-                optim_params.sparsity_upper_threshold = 2 / (
-                    n_latents_total * experiment_params.tau
-                )  # expected 2N out of N^2*tau total links
-            if savar_params.difficulty == "med_hard":
-                optim_params.sparsity_upper_threshold = 3 / (
-                    n_latents_total * experiment_params.tau
-                )  # expected 3N out of N^2*tau total links
-            if savar_params.difficulty == "hard":
-                optim_params.sparsity_upper_threshold = (n_latents_total + 1) / (
-                    2 * n_latents_total * experiment_params.tau
-                )  # expected N((N+1)/2) out of N^2*tau total links (N + N*(N-1)/2)
+            optim_params.sparsity_upper_threshold = float(expected_edges) / (
+                n_latents_total**2 * experiment_params.tau
+            )
+            logger.info(
+                "[SparsityBudget] expected_edges=%.1f over N=%d, tau=%d -> threshold=%.6f "
+                "(permits %.0f of %d possible links)",
+                expected_edges,
+                n_latents_total,
+                experiment_params.tau,
+                optim_params.sparsity_upper_threshold,
+                expected_edges,
+                n_latents_total**2 * experiment_params.tau,
+            )
 
     else:
         plot_params.savar = False

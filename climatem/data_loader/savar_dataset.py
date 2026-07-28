@@ -102,6 +102,11 @@ class SavarDataset(torch.utils.data.Dataset):
         temp_slp_lag: int = 0,
         temp_mode_offset_frac: float = 0.5,
         precip_kernel_sigma: float = 0.18,
+        temp_slp_kernel_sigma: float = 0.20,
+        temp_link_signed: bool = True,
+        temp_teleconnection_prob: float = 0.10,
+        temp_mode_jitter_frac: float = 0.15,
+        temp_link_magnitude_range: tuple = (0.25, 0.40),
         dual_channel: bool = False,  # stack Temp as encoder variable 2 (goal architecture)
         temp_ar_diag_range: tuple = (0.5, 0.8),
         temp_slp_effect_strength: float = 0.4,
@@ -141,6 +146,19 @@ class SavarDataset(torch.utils.data.Dataset):
                 self.savar_name = f"{self.savar_name}_lag{temp_slp_lag}"
             if temp_mode_offset_frac:
                 self.savar_name = f"{self.savar_name}_off{temp_mode_offset_frac}"
+            # L_TW realism knobs change the GT graph, so they MUST key the cache —
+            # otherwise a stale dataset built with the old dense/unsigned L_TW is
+            # silently reused and every downstream metric is measured against the
+            # wrong ground truth.
+            for _active, _suffix in (
+                (temp_slp_kernel_sigma != 0.35, f"_tks{temp_slp_kernel_sigma}"),
+                (temp_link_signed, "_sgn"),
+                (temp_teleconnection_prob, f"_tel{temp_teleconnection_prob}"),
+                (temp_mode_jitter_frac, f"_jit{temp_mode_jitter_frac}"),
+                (True, f"_mag{temp_link_magnitude_range[0]}-{temp_link_magnitude_range[1]}"),
+            ):
+                if _active:
+                    self.savar_name = f"{self.savar_name}{_suffix}"
         if enable_slow_dynamics:
             self.savar_name = f"{self.savar_name}_slow{slow_drift_correlation_time}"
 
@@ -207,6 +225,11 @@ class SavarDataset(torch.utils.data.Dataset):
         self.enable_temp = enable_temp
         self.n_temp_latents_gt = n_temp_latents
         self.temp_slp_lag = temp_slp_lag
+        self.temp_slp_kernel_sigma = temp_slp_kernel_sigma
+        self.temp_link_signed = temp_link_signed
+        self.temp_teleconnection_prob = temp_teleconnection_prob
+        self.temp_mode_jitter_frac = temp_mode_jitter_frac
+        self.temp_link_magnitude_range = temp_link_magnitude_range
         self.temp_mode_offset_frac = temp_mode_offset_frac
         self.precip_kernel_sigma = precip_kernel_sigma
         self.dual_channel = dual_channel
@@ -577,6 +600,11 @@ class SavarDataset(torch.utils.data.Dataset):
                 n_temp_latents=self.n_temp_latents_gt,
                 temp_slp_lag=self.temp_slp_lag,
                 temp_mode_offset_frac=self.temp_mode_offset_frac,
+                temp_slp_kernel_sigma=self.temp_slp_kernel_sigma,
+                temp_link_signed=self.temp_link_signed,
+                temp_teleconnection_prob=self.temp_teleconnection_prob,
+                temp_mode_jitter_frac=self.temp_mode_jitter_frac,
+                temp_link_magnitude_range=self.temp_link_magnitude_range,
                 precip_kernel_sigma=self.precip_kernel_sigma,
                 temp_ar_diag_range=self.temp_ar_diag_range,
                 temp_slp_effect_strength=self.temp_slp_effect_strength,

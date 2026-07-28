@@ -1772,7 +1772,11 @@ class SavarPlotter(Plotter):
         inner_m = getattr(learner, "model", None)
         inner_m = getattr(inner_m, "module", inner_m)
         if inner_m is not None and getattr(inner_m, "dual_channel", False):
-            self._var_blocks = {"n_vars": inner_m.d, "d_z": inner_m.d_z, "names": ["SLP", "Temp"]}
+            # Record the TRUE per-variable counts. inner_m.d_z is the canonical/max
+            # count; under ragged Tier 3 the flat axis is sum(d_z_per_var), so using
+            # the scalar here produced phantom latents in the labels.
+            dzpv = getattr(inner_m, "d_z_per_var", None) or [inner_m.d_z] * inner_m.d
+            self._var_blocks = {"n_vars": inner_m.d, "d_z_per_var": list(dzpv), "names": ["SLP", "Temp"]}
         else:
             self._var_blocks = None
 
@@ -1814,11 +1818,28 @@ class SavarPlotter(Plotter):
         ("Temp", "SLP"): (0.85, 0.20, 0.20),  # red    — anti-causal, GT is empty
     }
 
-    def _block_of(self, idx, d_z, names):
-        """Return the variable name owning latent index ``idx``."""
-        return names[min(idx // d_z, len(names) - 1)]
+    @staticmethod
+    def _block_offsets(d_z_per_var):
+        """Cumulative start index of each variable's latent block: [0, c0, c0+c1, ...]."""
+        offs = [0]
+        for c in d_z_per_var:
+            offs.append(offs[-1] + c)
+        return offs
 
-    def _create_block_colored_adjacency(self, mat, d_z, names):
+    def _block_of(self, idx, d_z_per_var, names):
+        """
+        Return the variable name owning flat latent index ``idx``.
+
+        Ragged-aware: with per-variable counts (e.g. [9, 5]) the blocks are NOT evenly spaced, so the old ``idx //
+        d_z`` (uniform) mislabelled every Temp index and invented latents that do not exist.
+        """
+        offs = self._block_offsets(d_z_per_var)
+        for v in range(len(d_z_per_var)):
+            if idx < offs[v + 1]:
+                return names[min(v, len(names) - 1)]
+        return names[-1]
+
+    def _create_block_colored_adjacency(self, mat, d_z_per_var, names):
         """
         RGB image of a joint adjacency, each cell tinted by its variable block.
 
@@ -1828,9 +1849,9 @@ class SavarPlotter(Plotter):
         n = mat.shape[0]
         rgb = np.ones((n, mat.shape[1], 3))
         for r in range(n):
-            tgt = self._block_of(r, d_z, names)
+            tgt = self._block_of(r, d_z_per_var, names)
             for c in range(mat.shape[1]):
-                srcv = self._block_of(c, d_z, names)
+                srcv = self._block_of(c, d_z_per_var, names)
                 strength = float(np.clip(abs(mat[r, c]), 0.0, 1.0))
                 if strength <= 1e-3:
                     continue
@@ -1838,14 +1859,22 @@ class SavarPlotter(Plotter):
                 rgb[r, c] = 1.0 - strength * (1.0 - base)
         return rgb
 
-    def _annotate_var_blocks(self, ax, d_z, names, show_y):
-        """Tick labels (W0.., T0..) coloured by variable + block divider lines."""
-        n_total = d_z * len(names)
+    def _annotate_var_blocks(self, ax, d_z_per_var, names, show_y):
+        """
+        Tick labels (W0.., T0..) coloured by variable + block divider lines.
+
+        Ragged-aware. The old version assumed a uniform d_z: it drew ``d_z * n_vars`` ticks (18 for [9,5]) on an axis
+        that is only ``sum(d_z_per_var)`` wide (14), and numbered each block by ``i % d_z`` — so a [9,5] run showed
+        phantom T5..T8 latents and a misplaced divider.
+        """
+        offs = self._block_offsets(d_z_per_var)
+        n_total = offs[-1]
         prefixes = {"SLP": "W", "Temp": "T"}
         labels, colours = [], []
         for i in range(n_total):
-            v = self._block_of(i, d_z, names)
-            labels.append(f"{prefixes.get(v, v[0])}{i % d_z}")
+            v_idx = next(v for v in range(len(d_z_per_var)) if i < offs[v + 1])
+            v = names[min(v_idx, len(names) - 1)]
+            labels.append(f"{prefixes.get(v, v[0])}{i - offs[v_idx]}")
             colours.append(self.VAR_BLOCK_COLOURS[(v, v)])
         ax.set_xticks(range(n_total))
         ax.set_xticklabels(labels, fontsize=6, rotation=0)
@@ -1860,10 +1889,10 @@ class SavarPlotter(Plotter):
                 tick.set_fontweight("bold")
         else:
             ax.set_yticks([])
-        # Thick dividers between variable blocks
-        for b in range(1, len(names)):
-            ax.axvline(x=b * d_z - 0.5, color="black", linewidth=1.6)
-            ax.axhline(y=b * d_z - 0.5, color="black", linewidth=1.6)
+        # Thick dividers between variable blocks (at the true ragged boundaries)
+        for b in range(1, len(d_z_per_var)):
+            ax.axvline(x=offs[b] - 0.5, color="black", linewidth=1.6)
+            ax.axhline(y=offs[b] - 0.5, color="black", linewidth=1.6)
 
     def _plot_adjacency_through_time(self, fig, mat1, mat2_aligned, effective_no_gt, tau, forcing_indices=None):
         """Variable-block-aware adjacency rendering (falls back to the base class)."""
@@ -1871,7 +1900,7 @@ class SavarPlotter(Plotter):
         if not blocks:
             return super()._plot_adjacency_through_time(fig, mat1, mat2_aligned, effective_no_gt, tau, forcing_indices)
 
-        d_z, names = blocks["d_z"], blocks["names"]
+        d_z_per_var, names = blocks["d_z_per_var"], blocks["names"]
         subfig_names = ["Learned", "Ground truth", "Difference (learned − GT)"]
         nrows = 1 if effective_no_gt else 3
         subfigs = fig.subfigures(nrows=nrows, ncols=1)
@@ -1887,13 +1916,13 @@ class SavarPlotter(Plotter):
                 mat_idx = tau - i - 1
                 if row == 0:
                     ax.imshow(
-                        self._create_block_colored_adjacency(mat1[mat_idx], d_z, names),
+                        self._create_block_colored_adjacency(mat1[mat_idx], d_z_per_var, names),
                         aspect="auto",
                         interpolation="nearest",
                     )
                 elif row == 1 and mat2_aligned is not None:
                     ax.imshow(
-                        self._create_block_colored_adjacency(mat2_aligned[mat_idx], d_z, names),
+                        self._create_block_colored_adjacency(mat2_aligned[mat_idx], d_z_per_var, names),
                         aspect="auto",
                         interpolation="nearest",
                     )
@@ -1907,7 +1936,7 @@ class SavarPlotter(Plotter):
                         vmax=1,
                         cmap="RdBu_r",
                     )
-                self._annotate_var_blocks(ax, d_z, names, show_y=(i == 0))
+                self._annotate_var_blocks(ax, d_z_per_var, names, show_y=(i == 0))
 
         legend_elements = [
             Patch(

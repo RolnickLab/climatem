@@ -263,6 +263,12 @@ class optimParams:
         ortho_omega_mu: float = 0.9,  # Not sure, related to ALM
         ortho_h_threshold: float = 0.01,  # orthogonality threshold i.e. achieved when below this threshold
         ortho_min_iter_convergence: float = 1_000,  # orthogonality threshold i.e. achieved when below above threshold for at least ortho_min_iter_convergence
+        # Ceiling on every ALM penalty coefficient mu. A constraint that cannot reach its
+        # h_threshold otherwise grows mu by mu_mult_factor forever until the penalty
+        # gradient overflows to inf -> NaN weights (killed the SAVAR [9,5] runs at ~11k).
+        # Default inf == the historical behaviour, so every existing pipeline is
+        # bit-identical; set a finite value (e.g. 1e12) to opt in to the guard.
+        alm_mu_max: float = float("inf"),
         sparsity_mu_init: float = 0.1,  # Below same aprams for sparsity  and acyclicity constraint
         sparsity_mu_mult_factor: float = 1.2,
         sparsity_omega_gamma: float = 0.01,
@@ -316,6 +322,7 @@ class optimParams:
         self.ortho_omega_mu = ortho_omega_mu
         self.ortho_h_threshold = ortho_h_threshold
         self.ortho_min_iter_convergence = ortho_min_iter_convergence
+        self.alm_mu_max = alm_mu_max
 
         self.sparsity_mu_init = sparsity_mu_init
         self.sparsity_mu_mult_factor = sparsity_mu_mult_factor
@@ -445,6 +452,15 @@ class savarParams:
         precip_kernel_sigma: float = 0.18,  # Gaussian width (normalized grid units) for SLP→precip link decay. 0.18 → local 1-to-1 (each precip mode driven by its single nearest SLP mode, given the current mode geometry). 0.30 (old default) coupled precip to SLP modes ~0.5 domain away → 12/16-dense graph dominated by weak tail edges. See PROJECT_STATE §precip-locality.
         temp_ar_diag_range: tuple = (0.5, 0.8),  # Diagonal (persistence) range for L_TT
         temp_slp_effect_strength: float = 0.4,  # Max magnitude for SLP → Temp coefficients (L_TW)
+        # --- L_TW realism (mimics real teleconnection structure; see PROJECT_STATE) ---
+        temp_slp_kernel_sigma: float = 0.20,  # Gaussian width (normalized grid units) for SLP→Temp decay. 0.20 → each Temp mode driven by its ~4 adjacent SLP modes. 0.35 (old default) barely decayed over the domain → 93%-dense near-complete-bipartite block: nothing to discover and collinear Temp latents. Same defect/fix as precip_kernel_sigma.
+        temp_link_signed: bool = True,  # Dipolar SLP→Temp signs (advection warms one flank, cools the other; cf. positive NAO = mild NW Europe AND cold Greenland). False = all-positive (old behaviour), which makes every Temp mode a positive sum of its drivers → collinearity. Applied to signs only, so |L_TW| and hence the GT adjacency are unchanged.
+        temp_teleconnection_prob: float = 0.10,  # Fraction of NON-adjacent SLP modes that get a long-range link (ENSO-like). Magnitude drawn from temp_off_diag_range, NOT kernel-decayed — a real teleconnection is a strong remote driver, and a decayed one would fall below the identifiability floor and corrupt recall.
+        temp_mode_jitter_frac: float = 0.15,
+        temp_link_magnitude_range: tuple = (
+            0.25,
+            0.40,
+        ),  # |coef| range for ALL L_TW edges. Set from a MEASURED result: measure_edge_identifiability.py found the identifiability floor at |coef| ~0.222 (57-60% recovery below, 83-100% above), and the natural kernel range (0.146-0.255) put ~half the local edges under it — labelled GT but undetectable in principle. The kernel still decides WHICH edges exist and how they rank; this only sets their scale, so density and hierarchy are unchanged.  # Random per-mode displacement of Temp centres (fraction of comp_size) on top of temp_mode_offset_frac. The regular grid leaves each Temp mode exactly equidistant from its 4 nearest SLP modes → identical edge magnitudes (a lattice artifact). Jitter gives the dominant-plus-weaker hierarchy real regions have. Keep well below 0.5 so modes stay spatially separable for Hungarian alignment.
         temp_co2_effect_strength: float = 0.5,  # CO2 → Temp coefficient magnitude (positive)
         temp_aerosol_effect_strength: float = 0.3,  # aerosol → Temp coefficient magnitude (positive, per aerosol sign convention)
         # Gamma likelihood parameters (only used when enable_precip=True in v2 mode)
@@ -509,6 +525,11 @@ class savarParams:
         self.precip_kernel_sigma = precip_kernel_sigma
         self.temp_ar_diag_range = temp_ar_diag_range
         self.temp_slp_effect_strength = temp_slp_effect_strength
+        self.temp_slp_kernel_sigma = temp_slp_kernel_sigma
+        self.temp_link_signed = temp_link_signed
+        self.temp_teleconnection_prob = temp_teleconnection_prob
+        self.temp_mode_jitter_frac = temp_mode_jitter_frac
+        self.temp_link_magnitude_range = temp_link_magnitude_range
         self.temp_co2_effect_strength = temp_co2_effect_strength
         self.temp_aerosol_effect_strength = temp_aerosol_effect_strength
         # Gamma likelihood parameters
