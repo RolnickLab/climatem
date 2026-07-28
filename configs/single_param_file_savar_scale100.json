@@ -158,7 +158,7 @@
         "savar": true
     },
     "savar_params": {
-        "time_len": 10000,
+        "time_len": 7000,
         "comp_size": 5,
         "noise_val": 0.05,
         "n_per_col": 10,
