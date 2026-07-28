@@ -26,7 +26,11 @@ export MASTER_ADDR="127.0.0.1"
 export TORCH_DISTRIBUTED_DEBUG=INFO
 export TORCH_CPP_LOG_LEVEL=INFO
 
-echo "=== calling accelerate"
+# Optional first argument: path to a config JSON. Defaults to the usual SAVAR config, so
+# `./run_single_jsonfile.sh` behaves exactly as before.
+CONFIG="${1:-$HOME/projects/climatem/configs/single_param_file_savar.json}"
+
+echo "=== calling accelerate with config: $CONFIG"
 
 # Make sure to change program file path to correct dir
 accelerate launch \
@@ -37,4 +41,4 @@ accelerate launch \
     --num_processes=1 \
     --num_machines=1 \
     --gpu_ids='all' \
-    $HOME/projects/climatem/scripts/main_picabu.py --config-path $HOME/projects/climatem/configs/single_param_file_savar.json
+    $HOME/projects/climatem/scripts/main_picabu.py --config-path "$CONFIG"

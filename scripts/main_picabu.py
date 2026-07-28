@@ -18,6 +18,7 @@ Workflow
 
 import json
 import logging
+import datetime
 import os
 import time
 import warnings
@@ -325,8 +326,16 @@ def main(experiment_params, data_params, train_params, model_params, optim_param
         name = f"savar_{savar_params.linearity}_{savar_params.is_forced}_{savar_params.difficulty}_{savar_params.n_per_col**2}_nlinmix_{model_params.nonlinear_mixing}_nlindyn_{model_params.nonlinear_dynamics}_tau_{experiment_params.tau}_z_{experiment_params.d_z}_futt_{experiment_params.future_timesteps}_ldec_{optim_params.loss_decay_future_timesteps}_lr_{train_params.lr}_bs_{data_params.batch_size}_ormuin_{optim_params.ortho_mu_init}_spmuin_{optim_params.sparsity_mu_init}_spth_{optim_params.sparsity_upper_threshold}_nummix_hid_{model_params.num_hidden_mixing}_{model_params.num_layers_mixing}_{model_params.num_hidden}_{model_params.num_layers}_embdim_{model_params.position_embedding_dim}_trparamsh_{model_params.transition_param_sharing}_posembdimtr_{model_params.position_embedding_transition}"
     else:
         name = f"{start_name}_{second_name_name}_{train_params.valid_freq}_var_{data_var_ids_str}_nlinmix_{model_params.nonlinear_mixing}_nlindyn_{model_params.nonlinear_dynamics}_tau_{experiment_params.tau}_z_{experiment_params.d_z}_lr_{train_params.lr}_bs_{data_params.batch_size}_ormuin_{optim_params.ortho_mu_init}_spmuin_{optim_params.sparsity_mu_init}_spth_{optim_params.sparsity_upper_threshold}_crpscoef_{optim_params.crps_coeff}_sspcoef_{optim_params.spectral_coeff}_tspcoef_{optim_params.temporal_spectral_coeff}_frachiwn_{optim_params.fraction_highest_wavenumbers}_nummix_hid_{model_params.num_hidden_mixing}_{model_params.num_layers_mixing}_{model_params.num_hidden}_{model_params.num_layers}_embdim_{model_params.position_embedding_dim}_trparamsh_{model_params.transition_param_sharing}_posembdimtr_{model_params.position_embedding_transition}"
-    exp_path = exp_path / name
+    # Timestamp the run directory. The name above is derived purely from the config, so
+    # re-running the same config silently OVERWROTE the previous results — which made
+    # before/after comparisons impossible and, worse, quietly invalid: a folder could hold
+    # plots from one code version and graphs.npy from another. Appending the launch time
+    # keeps every run intact. rollout_bf.py resolves the newest match for a base name, so
+    # existing untimestamped directories still work.
+    run_stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    exp_path = exp_path / f"{name}_{run_stamp}"
     os.makedirs(exp_path, exist_ok=True)
+    logger.info("[run dir] %s", exp_path)
 
     # create path to exp and save hyperparameters
     save_path = exp_path / "training_results"

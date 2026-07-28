@@ -177,9 +177,20 @@ def main(
     else:
         name = f"{start_name}_{second_name_name}_{train_params.valid_freq}_var_{data_var_ids_str}_nlinmix_{model_params.nonlinear_mixing}_nlindyn_{model_params.nonlinear_dynamics}_tau_{experiment_params.tau}_z_{experiment_params.d_z}_lr_{train_params.lr}_bs_{data_params.batch_size}_ormuin_{optim_params.ortho_mu_init}_spmuin_{optim_params.sparsity_mu_init}_spth_{optim_params.sparsity_upper_threshold}_crpscoef_{optim_params.crps_coeff}_sspcoef_{optim_params.spectral_coeff}_tspcoef_{optim_params.temporal_spectral_coeff}_frachiwn_{optim_params.fraction_highest_wavenumbers}_nummix_hid_{model_params.num_hidden_mixing}_{model_params.num_layers_mixing}_{model_params.num_hidden}_{model_params.num_layers}_embdim_{model_params.position_embedding_dim}_trparamsh_{model_params.transition_param_sharing}_posembdimtr_{model_params.position_embedding_transition}"
 
-    exp_path = exp_path / name
-    if not os.path.exists(exp_path): 
-        raise ValueError(f"Results path {exp_path} does not exist. Are you using the same parameters?")
+    # Training now appends a launch timestamp to the run directory so repeated runs of the
+    # same config stop overwriting each other. Resolve in that order: exact (legacy,
+    # untimestamped) directory first, else the NEWEST timestamped match for this config.
+    base_path = exp_path / name
+    if base_path.exists():
+        exp_path = base_path
+    else:
+        matches = sorted(p for p in exp_path.glob(f"{name}_*") if p.is_dir())
+        if not matches:
+            raise ValueError(f"Results path {base_path} does not exist. Are you using the same parameters?")
+        # Timestamps are %Y%m%d-%H%M%S, so lexicographic order is chronological.
+        exp_path = matches[-1]
+        if len(matches) > 1:
+            print(f"[rollout] {len(matches)} runs match this config; using newest: {exp_path.name}")
 
     # create path to exp and save hyperparameters
     save_path = exp_path / "rollouts"
