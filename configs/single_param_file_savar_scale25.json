@@ -120,7 +120,7 @@
         "schedule_reg": 0,
         "schedule_ortho": 10000,
         "schedule_sparsity": 10000,
-        "ortho_mu_init": 100000.0,
+        "ortho_mu_init": 6000000.0,
         "ortho_mu_mult_factor": 1.2,
         "ortho_omega_gamma": 0.01,
         "ortho_omega_mu": 0.9,
