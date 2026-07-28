@@ -76,6 +76,9 @@ def main():
 
     links = np.load(args.data_dir / "temp_link_coeffs.npy", allow_pickle=True).item()
     L_TW = np.asarray(links["L_TW"], dtype=float)
+    # Needed to tell MEDIATED false positives (real ancestral path through the
+    # persistence of z_T) apart from genuinely spurious ones.
+    L_TT = np.asarray(links["L_TT"], dtype=float)
     prov = links.get("L_TW_provenance")
     if prov is None:
         raise SystemExit(
@@ -135,6 +138,77 @@ def main():
     hit_all = sum(r["found"] for r in gt_rows)
     fp = sum(1 for r in rows if not r["is_gt"] and r["found"])
     print(f"  {'ALL':16s} {hit_all:2d}/{len(gt_rows):2d} = {hit_all/max(len(gt_rows),1):5.0%}   false positives: {fp}")
+
+    # --- Split the false positives: MEDIATED vs genuinely SPURIOUS -------------
+    # GT is, and stays, the DIRECT graph (the structural equation's parent set):
+    #   z_T(t) = L_TT z_T(t-1) + L_TW z_W(t-1)
+    # But z_T is persistent (L_TT diagonal ~0.5-0.8), so W(s) genuinely reaches T(t)
+    # along W -> T(t-1) -> T(t) with total coefficient L_TT[t,t]^k * L_TW[t,s]. An edge
+    # the model reports there is NOT a hallucination — it is a real ancestral path the
+    # method failed to screen off with T(t-1). Lumping it in with random false positives
+    # hides that distinction and understates precision.
+    #
+    # These are deliberately NOT promoted to ground truth: doing so would make GT stop
+    # describing the generating equations, would reward methods that fail to condition
+    # properly, and (since every extra mediation step multiplies by L_TT again) would
+    # transitively re-densify the graph with sub-floor edges — the exact weak-tail
+    # corruption this benchmark was cleaned up to avoid.
+    diag = np.abs(np.diag(L_TT))
+    mediated, spurious = [], []
+    for r in rows:
+        if r["is_gt"] or not r["found"]:
+            continue
+        t, s = r["t"], r["s"]
+        # Strongest ancestral path W(s) -> ... -> T(t): via T(u) that W(s) does drive.
+        best, best_k = 0.0, None
+        for u in range(n_temp):
+            if abs(L_TW[u, s]) <= args.gt_threshold:
+                continue
+            # one mediation hop through the persistence of T(u), then T(u)->T(t)
+            step = abs(L_TT[t, u]) if t != u else diag[t]
+            if step <= args.gt_threshold:
+                continue
+            val = abs(L_TW[u, s]) * step
+            if val > best:
+                best, best_k = val, u
+        if best_k is not None:
+            mediated.append((r, best, best_k))
+        else:
+            spurious.append(r)
+
+    print(f"\n=== false positives split (GT stays the DIRECT graph) ===")
+    print(f"  mediated  {len(mediated):2d}   real ancestral path W->T(mid)->T, not screened off by T(t-1)")
+    for r, val, mid in sorted(mediated, key=lambda x: -x[1]):
+        print(f"      T{r['t']} <- W{r['s']}   via T{mid}   implied |L_TT*L_TW| = {val:.3f}")
+    print(f"  spurious  {len(spurious):2d}   no causal path at all")
+    for r in spurious:
+        print(f"      T{r['t']} <- W{r['s']}")
+    # BASE RATE — without this the "all FPs are mediated" line is unreadable. If most
+    # non-GT pairs happen to have some ancestral path, classifying every false positive
+    # as "mediated" is what you would get from picking at random, and says nothing about
+    # the method. Report the null so the split is never over-interpreted.
+    non_gt = [(t, s) for t in range(n_temp) for s in range(n_slp) if abs(L_TW[t, s]) <= args.gt_threshold]
+    n_with_path = 0
+    for t, s in non_gt:
+        for u in range(n_temp):
+            if abs(L_TW[u, s]) <= args.gt_threshold:
+                continue
+            step = abs(L_TT[t, u]) if t != u else diag[t]
+            if step > args.gt_threshold:
+                n_with_path += 1
+                break
+    base = n_with_path / max(len(non_gt), 1)
+    print(f"  base rate: {n_with_path}/{len(non_gt)} = {base:.0%} of non-GT pairs have SOME path")
+    n_fp = len(mediated) + len(spurious)
+    if n_fp and base > 0:
+        print(f"  -> P(all {n_fp} mediated | random selection) = {base ** n_fp:.3f}")
+    if mediated:
+        vals = [v for _, v, _ in mediated]
+        print(f"  mediated implied-coefficient range: {min(vals):.3f}-{max(vals):.3f}")
+        print("     NOTE compare this to the identifiability floor below. If these implied")
+        print("     coefficients sit far BELOW the floor, the mediation is too weak to be")
+        print("     genuinely detectable, and 'mediated' is better read as budget slack")
+        print("     landing on weakly-correlated pairs than as the method tracking a path.")
 
     # --- Identifiability floor: recovery as a function of true |coefficient| ---
     print("\n=== recovery vs true |coefficient| (identifiability floor) ===")
