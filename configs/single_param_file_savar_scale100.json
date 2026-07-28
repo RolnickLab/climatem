@@ -207,7 +207,8 @@
         "slow_drift_amplitude": 0.15,
         "slow_variance_amplitude": 0.3,
         "temp_slp_lag": 1,
-        "temp_mode_offset_frac": 0.5
+        "temp_mode_offset_frac": 0.5,
+        "temp_slp_kernel_sigma_rel": 0.6
     },
     "rollout_params": {
         "final_30_years_of_ssps": false,

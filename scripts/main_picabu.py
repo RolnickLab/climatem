@@ -626,6 +626,24 @@ if __name__ == "__main__":
         experiment_params.d_x = int(experiment_params.lat * experiment_params.lon)
         plot_params.savar = True
 
+        # Resolve a spacing-relative SLP->Temp kernel width into the absolute value that
+        # everything downstream already consumes (sparsity budget, SAVAR cache key, and
+        # generation), so no other call site needs to know about the relative form.
+        # Mode spacing is 1/n_per_col, so an ABSOLUTE sigma does not hold its meaning as
+        # the grid grows: 0.20 gives ~3.6 SLP drivers per Temp mode at n_per_col=3 but
+        # ~31 at n_per_col=10, recreating the non-local L_TW this benchmark removed.
+        if getattr(savar_params, "temp_slp_kernel_sigma_rel", None) is not None:
+            resolved = float(savar_params.temp_slp_kernel_sigma_rel) / float(savar_params.n_per_col)
+            logger.info(
+                "[L_TW kernel] spacing-relative sigma %.3f / n_per_col %d -> absolute sigma %.4f "
+                "(was %.4f)",
+                savar_params.temp_slp_kernel_sigma_rel,
+                savar_params.n_per_col,
+                resolved,
+                savar_params.temp_slp_kernel_sigma,
+            )
+            savar_params.temp_slp_kernel_sigma = resolved
+
         # Below is coherent with savar data generation
         if savar_params.use_correct_hyperparams:
             n_climate_latents = int(savar_params.n_per_col**2) + int(savar_params.n_extra_climate_latents)

@@ -454,6 +454,7 @@ class savarParams:
         temp_slp_effect_strength: float = 0.4,  # Max magnitude for SLP → Temp coefficients (L_TW)
         # --- L_TW realism (mimics real teleconnection structure; see PROJECT_STATE) ---
         temp_slp_kernel_sigma: float = 0.20,  # Gaussian width (normalized grid units) for SLP→Temp decay. 0.20 → each Temp mode driven by its ~4 adjacent SLP modes. 0.35 (old default) barely decayed over the domain → 93%-dense near-complete-bipartite block: nothing to discover and collinear Temp latents. Same defect/fix as precip_kernel_sigma.
+        temp_slp_kernel_sigma_rel: float = None,  # Kernel width in units of MODE SPACING instead of absolute normalized units. When set, temp_slp_kernel_sigma := temp_slp_kernel_sigma_rel / n_per_col. Absolute sigma does not scale: mode spacing is 1/n_per_col, so a fixed 0.20 gives ~3.6 SLP drivers per Temp mode at n_per_col=3 but ~31 at n_per_col=10 — the non-local, near-degenerate L_TW this benchmark was cleaned up to avoid. 0.6 reproduces sigma=0.20 at n_per_col=3 and holds ~4 drivers per mode at every grid size. None = absolute (legacy behaviour).
         temp_link_signed: bool = True,  # Dipolar SLP→Temp signs (advection warms one flank, cools the other; cf. positive NAO = mild NW Europe AND cold Greenland). False = all-positive (old behaviour), which makes every Temp mode a positive sum of its drivers → collinearity. Applied to signs only, so |L_TW| and hence the GT adjacency are unchanged.
         temp_teleconnection_prob: float = 0.10,  # Fraction of NON-adjacent SLP modes that get a long-range link (ENSO-like). Magnitude drawn from temp_off_diag_range, NOT kernel-decayed — a real teleconnection is a strong remote driver, and a decayed one would fall below the identifiability floor and corrupt recall.
         temp_mode_jitter_frac: float = 0.15,
@@ -526,6 +527,7 @@ class savarParams:
         self.temp_ar_diag_range = temp_ar_diag_range
         self.temp_slp_effect_strength = temp_slp_effect_strength
         self.temp_slp_kernel_sigma = temp_slp_kernel_sigma
+        self.temp_slp_kernel_sigma_rel = temp_slp_kernel_sigma_rel
         self.temp_link_signed = temp_link_signed
         self.temp_teleconnection_prob = temp_teleconnection_prob
         self.temp_mode_jitter_frac = temp_mode_jitter_frac
