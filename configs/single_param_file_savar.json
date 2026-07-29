@@ -100,7 +100,7 @@
         "n_forced_latents_aerosol": 4,
         "forcing_arch": "transitioned",
         "n_precip_latents": 4,
-        "n_temp_latents": 3,
+        "n_temp_latents": 4,
         "dual_channel_encoder": true
     },
     "optim_params": {
@@ -192,7 +192,7 @@
         "precip_kernel_sigma": 0.18,
         "n_extra_climate_latents": 0,
         "enable_temp": true,
-        "n_temp_latents": 3,
+        "n_temp_latents": 4,
         "temp_ar_diag_range": [
             0.5,
             0.8
