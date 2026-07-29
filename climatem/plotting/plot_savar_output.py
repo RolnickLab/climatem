@@ -1269,6 +1269,246 @@ class SavarPlotter(Plotter):
         plt.close()
         logger.info(f"Saved aerosol forcing comparison to {fname}")
 
+    # ------------------------------------------------------------------
+    # Prediction skill vs the benchmark's own ceiling
+    # ------------------------------------------------------------------
+    def _oracle_one_step_ceiling(self, learner, tau: int):
+        """
+        One-step predictability CEILING of the SAVAR data, per variable.
+
+        A one-step forecast that is spatially correct but amplitude-shrunk is what an
+        MSE-optimal conditional mean looks like whenever only part of the variance is
+        predictable — it is not by itself evidence of a broken model. So the model's R2
+        is meaningless without knowing how much of the variance is predictable AT ALL.
+
+        This measures that: fit an ordinary least-squares one-step predictor on ``tau``
+        lags of the TRUE latents and score it on held-out time. Being linear and given
+        the true latents, it is an upper bound for any one-step forecaster on this data.
+
+        Evaluation only — nothing here ever touches the model, its initialisation or the
+        loss. Returns ``{var_name: {"r2": float, "amp_ratio": float}}``, or ``None`` when
+        the ground-truth artefacts are not on disk.
+        """
+        cached = getattr(self, "_oracle_ceiling_cache", None)
+        if cached is not None:
+            return cached
+
+        savar_ds = getattr(getattr(learner, "datamodule", None), "savar", None)
+        if savar_ds is None or not hasattr(savar_ds, "savar_dataset_dir"):
+            return None
+        ds_dir = Path(savar_ds.savar_dataset_dir)
+
+        def _field_and_modes(field_name, modes_name):
+            f_path, m_path = ds_dir / field_name, ds_dir / modes_name
+            if not (f_path.exists() and m_path.exists()):
+                return None, None
+            field = np.load(f_path)
+            field = field.reshape(field.shape[0], -1)
+            # SAVAR writes fields as (space, time); orient to (time, space).
+            if field.shape[0] < field.shape[1]:
+                field = field.T
+            modes = np.load(m_path)
+            modes = modes.reshape(modes.shape[0], -1)
+            if modes.shape[1] != field.shape[1]:
+                modes = modes.T
+            return field, modes
+
+        blocks = []
+        gt_files = (
+            ("SLP", "savar.npy", "mode_weights.npy"),
+            ("Temp", "temp.npy", "temp_mode_weights.npy"),
+        )
+        for vname, f_name, m_name in gt_files:
+            field, modes = _field_and_modes(f_name, m_name)
+            if field is None:
+                continue
+            blocks.append((vname, field, modes, field @ np.linalg.pinv(modes)))
+        if not blocks:
+            return None
+
+        z_all = np.concatenate([b[3] for b in blocks], axis=1)
+        n_lat = len(z_all) - tau
+        if n_lat < 10 * z_all.shape[1]:
+            return None
+        # Design matrix of tau lags, oldest lag first, plus an intercept.
+        design = np.concatenate(
+            [z_all[tau - 1 - k : tau - 1 - k + n_lat] for k in range(tau)] + [np.ones((n_lat, 1))],
+            axis=1,
+        )
+        target = z_all[tau:]
+        cut = int(0.8 * n_lat)
+        beta, *_ = np.linalg.lstsq(design[:cut], target[:cut], rcond=None)
+        z_hat = design[cut:] @ beta
+
+        out, col = {}, 0
+        for vname, field, modes, z in blocks:
+            sl = slice(col, col + z.shape[1])
+            col += z.shape[1]
+            truth = field[tau:][cut:]
+            pred = z_hat[:, sl] @ modes
+            sse = float(np.sum((pred - truth) ** 2))
+            sst = float(np.sum((truth - truth.mean(axis=0)) ** 2))
+            out[vname] = {
+                "r2": 1.0 - sse / sst if sst > 0 else float("nan"),
+                "amp_ratio": float(pred.std() / truth.std()) if truth.std() > 0 else float("nan"),
+            }
+            logger.info(
+                "[pred skill] ORACLE ceiling %s: R2=%.3f amp_ratio=%.3f",
+                vname,
+                out[vname]["r2"],
+                out[vname]["amp_ratio"],
+            )
+        self._oracle_ceiling_cache = out
+        return out
+
+    def plot_prediction_skill(
+        self,
+        learner,
+        x_past: np.ndarray,
+        y_true: np.ndarray,
+        y_recons: np.ndarray,
+        y_pred: np.ndarray,
+        path,
+        iteration: int = 0,
+        valid: bool = False,
+        plot_through_time: bool = True,
+    ):
+        """
+        Per-variable one-step prediction skill, scored against the ORACLE ceiling.
+
+        The single-sample prediction maps show a shrunken forecast for both SLP and Temp,
+        which looks equally bad in each — but the two variables have very different
+        predictability, so the same picture means "saturated" for one and "underperforming"
+        for the other. This turns that into numbers over the whole batch:
+
+        - R2 of the prediction, the reconstruction (encode->decode, the representation
+          ceiling) and persistence (copy t-1, the trivial baseline);
+        - the fraction of the oracle ceiling the prediction attains — the number that
+          actually says whether there is room left to fix;
+        - amplitude ratio and pattern correlation, which separate "wrong pattern" from
+          "right pattern, shrunk".
+        """
+        arrs = {}
+        for name, a in (("past", x_past), ("true", y_true), ("recons", y_recons), ("pred", y_pred)):
+            a = np.nan_to_num(np.asarray(a))
+            # y_true may carry a future-step axis (b, future, d, d_x); take the target step.
+            if name == "true" and a.ndim >= 4:
+                a = a[:, 0]
+            arrs[name] = a.reshape(a.shape[0], a.shape[1], -1) if a.ndim >= 3 else a[:, None, :]
+
+        n_vars = arrs["true"].shape[1]
+        if n_vars == 2:
+            var_names = ["SLP", "Temp"]
+        elif n_vars == 1:
+            var_names = ["field"]
+        else:
+            var_names = [f"var{i}" for i in range(n_vars)]
+        oracle = self._oracle_one_step_ceiling(learner, int(getattr(learner, "tau", 1) or 1))
+
+        def _r2(pred, truth):
+            sse = float(np.sum((pred - truth) ** 2))
+            sst = float(np.sum((truth - truth.mean()) ** 2))
+            return 1.0 - sse / sst if sst > 0 else float("nan")
+
+        rows = []
+        for v, vname in enumerate(var_names):
+            truth, pred = arrs["true"][:, v], arrs["pred"][:, v]
+            rec, past = arrs["recons"][:, v], arrs["past"][:, v]
+            tc, pc = truth - truth.mean(), pred - pred.mean()
+            denom = float(np.linalg.norm(tc) * np.linalg.norm(pc))
+            rows.append(
+                {
+                    "var": vname,
+                    "r2_pred": _r2(pred, truth),
+                    "r2_recons": _r2(rec, truth),
+                    "r2_persist": _r2(past, truth),
+                    "r2_oracle": (oracle or {}).get(vname, {}).get("r2", float("nan")),
+                    "amp_ratio": float(pred.std() / truth.std()) if truth.std() > 0 else float("nan"),
+                    "amp_oracle": (oracle or {}).get(vname, {}).get("amp_ratio", float("nan")),
+                    "corr": float(np.sum(tc * pc) / denom) if denom > 0 else float("nan"),
+                }
+            )
+            frac = rows[-1]["r2_pred"] / rows[-1]["r2_oracle"] if rows[-1]["r2_oracle"] > 0 else float("nan")
+            logger.info(
+                "[pred skill] %s: R2 pred=%.3f recons=%.3f persist=%.3f | oracle=%.3f (%.0f%% of ceiling) "
+                "| amp=%.3f (oracle %.3f) corr=%.3f",
+                vname,
+                rows[-1]["r2_pred"],
+                rows[-1]["r2_recons"],
+                rows[-1]["r2_persist"],
+                rows[-1]["r2_oracle"],
+                100 * frac,
+                rows[-1]["amp_ratio"],
+                rows[-1]["amp_oracle"],
+                rows[-1]["corr"],
+            )
+
+        fig, axs = plt.subplots(1, 2, figsize=(7.0 * 2, 5.0), layout="constrained")
+
+        # Left: R2 bars per variable, with the oracle ceiling drawn as a capped line so
+        # the GAP to the ceiling — not the absolute height — is what the eye reads.
+        ax = axs[0]
+        width, xs = 0.26, np.arange(n_vars)
+        series = [
+            ("prediction", "r2_pred", "#1f77b4"),
+            ("reconstruction", "r2_recons", "#2ca02c"),
+            ("persistence (t-1)", "r2_persist", "#999999"),
+        ]
+        for k, (lbl, key, colour) in enumerate(series):
+            ax.bar(xs + (k - 1) * width, [r[key] for r in rows], width, label=lbl, color=colour)
+        for i, r in enumerate(rows):
+            if np.isfinite(r["r2_oracle"]):
+                ax.hlines(r["r2_oracle"], i - 1.6 * width, i + 1.6 * width, color="crimson", lw=2.2, zorder=5)
+                ax.text(
+                    i + 1.65 * width,
+                    r["r2_oracle"],
+                    f"oracle {r['r2_oracle']:.2f}",
+                    ha="left",
+                    va="center",
+                    color="crimson",
+                    fontsize=9,
+                )
+        ax.set_xticks(xs)
+        ax.set_xticklabels([r["var"] for r in rows])
+        ax.set_ylabel("R$^2$ vs truth (one step, whole batch)")
+        # Headroom for the legend so it never sits on top of a tall bar.
+        top = max(1.05, max(max(r["r2_pred"], r["r2_recons"], r["r2_oracle"]) for r in rows) + 0.05)
+        ax.set_ylim(min(0.0, min(r["r2_persist"] for r in rows) - 0.05), top * 1.18)
+        ax.axhline(0.0, color="k", lw=0.8)
+        ax.legend(loc="upper center", ncol=3, fontsize=9, framealpha=0.9)
+        ax.set_title("One-step skill against the benchmark ceiling")
+
+        # Right: the numbers, since the gap-to-ceiling percentage is the actionable figure.
+        ax = axs[1]
+        ax.axis("off")
+        header = ["variable", "R2 pred", "R2 oracle", "% of ceiling", "R2 recons", "amp (oracle)", "corr"]
+        cells = [
+            [
+                r["var"],
+                f"{r['r2_pred']:.3f}",
+                f"{r['r2_oracle']:.3f}",
+                f"{100 * r['r2_pred'] / r['r2_oracle']:.0f}%" if r["r2_oracle"] > 0 else "n/a",
+                f"{r['r2_recons']:.3f}",
+                f"{r['amp_ratio']:.2f} ({r['amp_oracle']:.2f})",
+                f"{r['corr']:.3f}",
+            ]
+            for r in rows
+        ]
+        table = ax.table(cellText=cells, colLabels=header, loc="center", cellLoc="center")
+        table.auto_set_font_size(False)
+        table.set_fontsize(10)
+        table.scale(1, 1.9)
+
+        split = "valid" if valid else "train"
+        fig.suptitle(
+            f"SAVAR one-step prediction skill ({split})" + (f" — iteration {iteration}" if plot_through_time else ""),
+            fontsize=15,
+        )
+        fname = f"prediction_skill_{iteration}_{split}.png" if plot_through_time else f"prediction_skill_{split}.png"
+        fig.savefig(path / fname, format="png", bbox_inches="tight")
+        plt.close(fig)
+        logger.info("Saved prediction skill diagnostic to %s", fname)
+
     def plot_edge_recoverability_audit(self, learner, adj, iteration: int, path, plot_through_time: bool = True):
         """
         Ask where causal edges are lost: the representation, or the graph machinery.

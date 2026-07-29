@@ -323,7 +323,14 @@ class TrainingLatent:
             self.optim_params.sparsity_min_iter_convergence,
             # dim_gamma=(1,),
             valid_freq=self.train_params.valid_freq,
-            mu_max=getattr(self.optim_params, "alm_mu_max", float("inf")),
+            # Sparsity gets its OWN ceiling when configured: it and ortho need very
+            # different ones (ortho converges at 1e5; sparsity annihilates the graph
+            # there), so a single shared alm_mu_max cannot serve both. Unset == shared
+            # value == historical behaviour.
+            mu_max=(
+                getattr(self.optim_params, "sparsity_mu_max", None)
+                or getattr(self.optim_params, "alm_mu_max", float("inf"))
+            ),
         )
 
         if self.instantaneous:
@@ -548,6 +555,32 @@ class TrainingLatent:
 
         # final plotting and printing
         self.plotter.plot_sparsity(self, save=True)
+
+        # Prediction skill of the FINAL, thresholded model. The periodic skill plots fire
+        # on print_freq and so stop one plot_freq short of the end — the 4/4 sparsity run
+        # was still predicting at iteration 15000 and had collapsed by 20000, with no
+        # skill readout covering the collapse. threshold() also hard-binarises the graph
+        # at >0.5, which can empty a diffuse adjacency outright, so the post-threshold
+        # number is the one that describes the model actually being saved.
+        if self.plot_params.savar and hasattr(self.plotter, "plot_prediction_skill"):
+            try:
+                *_, y_original, y_original_pred, y_original_recons, x_original = self.autoregress_prediction_original(
+                    valid=True, timesteps=10
+                )
+                self.plotter.plot_prediction_skill(
+                    self,
+                    x_past=x_original[:, -1, :, :].cpu().detach().numpy(),
+                    y_true=y_original.cpu().detach().numpy(),
+                    y_recons=y_original_recons.cpu().detach().numpy(),
+                    y_pred=y_original_pred.cpu().detach().numpy(),
+                    path=self.plots_path,
+                    iteration=self.iteration,
+                    valid=True,
+                    plot_through_time=self.plot_params.plot_through_time,
+                )
+            except Exception as exc:
+                logger.warning("[pred skill @ final] failed: %s", exc, exc_info=True)
+
         self.print_results()
 
         # wandb.finish()
@@ -1066,6 +1099,25 @@ class TrainingLatent:
                         plot_through_time=self.plot_params.plot_through_time,
                     )
 
+                    # Per-variable skill against the benchmark's own predictability
+                    # ceiling. The single-sample maps above cannot say whether a shrunken
+                    # forecast is the model underperforming or the data being unpredictable;
+                    # this scores both variables over the whole batch and reports the gap.
+                    try:
+                        self.plotter.plot_prediction_skill(
+                            self,
+                            x_past=x_original[:, -1, :, :].cpu().detach().numpy(),
+                            y_true=y_original.cpu().detach().numpy(),
+                            y_recons=y_original_recons.cpu().detach().numpy(),
+                            y_pred=y_original_pred.cpu().detach().numpy(),
+                            path=self.plots_path,
+                            iteration=self.iteration,
+                            valid=False,
+                            plot_through_time=self.plot_params.plot_through_time,
+                        )
+                    except Exception as exc:
+                        logger.warning("[pred skill @ train] failed: %s", exc, exc_info=True)
+
                     # v2 diagnostic plots — lazy-load artefacts (idempotent, no-op
                     # once loaded), then fire only when Temp GT is on disk.
                     if hasattr(self.plotter, "_ensure_v2_artefacts_loaded"):
@@ -1481,6 +1533,23 @@ class TrainingLatent:
                         valid=True,
                         plot_through_time=self.plot_params.plot_through_time,
                     )
+
+                    # Per-variable skill against the benchmark ceiling — see the train pass.
+                    # The held-out numbers are the ones that matter for prediction quality.
+                    try:
+                        self.plotter.plot_prediction_skill(
+                            self,
+                            x_past=x_original[:, -1, :, :].cpu().detach().numpy(),
+                            y_true=y_original.cpu().detach().numpy(),
+                            y_recons=y_original_recons.cpu().detach().numpy(),
+                            y_pred=y_original_pred.cpu().detach().numpy(),
+                            path=self.plots_path,
+                            iteration=self.iteration,
+                            valid=True,
+                            plot_through_time=self.plot_params.plot_through_time,
+                        )
+                    except Exception as exc:
+                        logger.warning("[pred skill @ valid] failed: %s", exc, exc_info=True)
 
                     # v2 diagnostic plots on the valid pass — no-op on legacy runs.
                     if hasattr(self.plotter, "_ensure_v2_artefacts_loaded"):

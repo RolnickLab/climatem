@@ -276,6 +276,19 @@ class optimParams:
         sparsity_h_threshold: float = 0.0001,
         sparsity_min_iter_convergence: float = 1_000,
         sparsity_upper_threshold: float = 0.5,
+        # Per-constraint ceiling on the SPARSITY mu only, overriding alm_mu_max when set.
+        # The sparsity ALM is bistable: too small a mu never fires (the SAVAR 4/4 baseline
+        # sat at mu=1e-4 for 20k iterations and left the graph 73% dense), while a mu that
+        # does fire ramps to ~1e5 within a few hundred validation steps and then, once the
+        # band constraint is met, hands that same huge mu/gamma to the binarisation term —
+        # which drove every adjacency entry below the 0.5 final threshold, i.e. an empty
+        # graph. Ortho genuinely needs its 1e5, so the ceiling has to be per-constraint
+        # rather than shared. None == fall back to alm_mu_max (historical behaviour).
+        sparsity_mu_max: "float | None" = None,
+        # Scalar on the SAVAR sparsity budget derived in main_picabu from the generator's
+        # design parameters. sparsity_upper_threshold is overwritten there, so this is the
+        # only way to sweep the budget from a config or --hp. 1.0 == derived value.
+        sparsity_budget_multiplier: float = 1.0,
         sparsity_forcing_weight: float = 1.0,  # Scale on forcing→climate edges in sparsity L1; <1 protects weak forcing edges from being pruned first
         acyclic_mu_init: float = 1,
         acyclic_mu_mult_factor: float = 2,
@@ -331,6 +344,8 @@ class optimParams:
         self.sparsity_h_threshold = sparsity_h_threshold
         self.sparsity_min_iter_convergence = sparsity_min_iter_convergence
         self.sparsity_upper_threshold = sparsity_upper_threshold
+        self.sparsity_mu_max = sparsity_mu_max
+        self.sparsity_budget_multiplier = sparsity_budget_multiplier
         self.sparsity_forcing_weight = sparsity_forcing_weight
 
         self.acyclic_mu_init = acyclic_mu_init

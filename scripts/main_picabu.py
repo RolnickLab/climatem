@@ -736,12 +736,19 @@ if __name__ == "__main__":
                 expected_edges += n_ltw
             else:
                 n_latents_total = experiment_params.d_z
+            # Scalar knob on the derived budget, for mapping the precision/recall frontier
+            # without touching the derivation. sparsity_upper_threshold cannot be set from
+            # the config or --hp directly because it is OVERWRITTEN here, so the multiplier
+            # is the only way to sweep the budget. 1.0 == the derived value == unchanged.
+            budget_mult = float(getattr(optim_params, "sparsity_budget_multiplier", 1.0) or 1.0)
+            expected_edges *= budget_mult
             optim_params.sparsity_upper_threshold = float(expected_edges) / (
                 n_latents_total**2 * experiment_params.tau
             )
             logger.info(
-                "[SparsityBudget] expected_edges=%.1f over N=%d, tau=%d -> threshold=%.6f "
+                "[SparsityBudget] multiplier=%.2f expected_edges=%.1f over N=%d, tau=%d -> threshold=%.6f "
                 "(permits %.0f of %d possible links)",
+                budget_mult,
                 expected_edges,
                 n_latents_total,
                 experiment_params.tau,
