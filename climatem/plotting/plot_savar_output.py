@@ -545,63 +545,87 @@ class SavarPlotter(Plotter):
             y_true_next = None
 
         n_vars = y_true_current.shape[1] if y_true_current.ndim > 2 else 1
-        num_cols = 5 if y_true_next is not None else 4
-        fig_width = 8 * num_cols
-        fig_height = 16 if n_vars > 1 else 8
 
-        fig, axs = plt.subplots(n_vars, num_cols, figsize=(fig_width, fig_height), layout="constrained")
-        ax_rows = axs if n_vars > 1 else [axs]
+        # Name the variables instead of numbering them. Dual-channel SAVAR is
+        # (var 0 = SLP, var 1 = Temp); anything else falls back to indices.
+        if n_vars == 2:
+            var_names = ["SLP", "Temp"]
+        elif n_vars == 1:
+            var_names = ["field"]
+        else:
+            var_names = [f"var{i}" for i in range(n_vars)]
 
-        # Panel descriptions:
-        # x_past: Last timestep from history (t-1)
-        # y_true_current: Ground truth target (t)
-        # y_recons: Reconstruction of y through encoder-decoder (t)
-        # y_hat: Model prediction of y from history (t)
-        panels = [
-            ("Ground truth (t-1)\n[Last history step]", x_past),
-            ("Ground truth (t)\n[Target]", y_true_current),
-            ("Reconstruction (t)\n[Encode-Decode]", y_recons),
-            ("Prediction (t)\n[Model output]", y_hat),
-        ]
-        if y_true_next is not None:
-            panels.append(("Ground truth (t+1)\n[Future step]", y_true_next))
+        split = "valid" if valid else "train"
 
-        for var_idx, ax_row in enumerate(ax_rows):
-            grids = [_reshape(arr, var_idx) for _, arr in panels]
-            vmin = min(grid.min() for grid in grids)
-            vmax = max(grid.max() for grid in grids)
+        # One FIGURE PER VARIABLE. Previously SLP and Temp were rows of a single
+        # figure, which forced them to share a layout and made each panel small;
+        # they are different physical fields and are read separately.
+        for var_idx in range(n_vars):
+            vname = var_names[var_idx]
+
+            panels = [
+                ("Ground truth (t-1)\n[last history step]", _reshape(x_past, var_idx)),
+                ("Ground truth (t)\n[target]", _reshape(y_true_current, var_idx)),
+                ("Reconstruction (t)\n[encode -> decode]", _reshape(y_recons, var_idx)),
+                ("Prediction (t)\n[history -> transition -> decode]", _reshape(y_hat, var_idx)),
+            ]
+            if y_true_next is not None:
+                panels.append(("Ground truth (t+1)\n[future step]", _reshape(y_true_next, var_idx)))
+
+            truth = panels[1][1]
+            pred = panels[3][1]
+            error = pred - truth
+
+            # Shared SYMMETRIC scale across the field panels. RdBu_r is a diverging
+            # map, so zero has to sit at the white midpoint — using raw (min, max)
+            # puts zero at an arbitrary point on the ramp and makes neutral regions
+            # read as signed anomalies. Symmetric limits also keep every panel
+            # directly comparable.
+            field_max = max(float(np.abs(g).max()) for _, g in panels)
+            field_max = field_max if field_max > 0 else 1.0
+
+            ncols = len(panels) + 1  # + error panel
+            fig, axs = plt.subplots(1, ncols, figsize=(4.6 * ncols, 5.2), layout="constrained")
+            axs = np.atleast_1d(axs)
+
             im = None
-            for ax, (title, _), grid in zip(ax_row, panels, grids):
-                im = ax.imshow(grid, cmap="RdBu_r", vmin=vmin, vmax=vmax, aspect="auto")
+            for ax, (title, grid) in zip(axs, panels):
+                # origin left at the matplotlib default to match every other spatial
+                # plot in this module; flipping it here would invert latitude relative
+                # to the mode plots these are compared against.
+                im = ax.imshow(grid, cmap="RdBu_r", vmin=-field_max, vmax=field_max, aspect="equal")
                 ax.set_title(title, fontsize=10)
-                ax.set_xlabel("Longitude index")
-                ax.set_ylabel("Latitude index")
-            if im is not None:
-                fig.colorbar(im, ax=ax_row[-1], orientation="vertical", shrink=1.0, label=f"Variable {var_idx}")
+                ax.set_xlabel("longitude index")
+                ax.set_ylabel("latitude index")
+            fig.colorbar(im, ax=axs[len(panels) - 1], orientation="vertical", shrink=0.85, label=f"{vname} anomaly")
 
-        if not valid:
-            if plot_through_time:
-                fname = f"compare_predictions_savar_{iteration}_sample_{sample}_train.png"
-            else:
-                fname = "compare_predictions_savar_train.png"
-        else:
-            if plot_through_time:
-                fname = f"compare_predictions_savar_{iteration}_sample_{sample}_valid.png"
-            else:
-                fname = "compare_predictions_savar_valid.png"
+            # Error panel on its OWN symmetric scale — the residual is typically far
+            # smaller than the field, so sharing the field scale would render it blank.
+            err_ax = axs[-1]
+            err_max = float(np.abs(error).max())
+            err_max = err_max if err_max > 0 else 1.0
+            im_err = err_ax.imshow(error, cmap="PuOr_r", vmin=-err_max, vmax=err_max, aspect="equal")
+            rmse = float(np.sqrt(np.mean(error**2)))
+            err_ax.set_title(f"Error (prediction - truth)\nRMSE {rmse:.4g}", fontsize=10)
+            err_ax.set_xlabel("longitude index")
+            err_ax.set_ylabel("latitude index")
+            fig.colorbar(im_err, ax=err_ax, orientation="vertical", shrink=0.85, label="error")
 
-        # Create descriptive overall title
-        if y_true_next is not None:
-            title = "SAVAR Prediction Comparison: History (t-1) | Target (t) | Reconstruction (t) | Prediction (t) | Future (t+1)"
-        else:
-            title = (
-                "SAVAR Prediction Comparison: History (t-1) | Ground Truth (t) | Reconstruction (t) | Prediction (t)"
+            fig.suptitle(
+                f"SAVAR {vname} — one-step prediction, {split} sample {sample}"
+                + (f", iteration {iteration}" if plot_through_time else ""),
+                fontsize=15,
             )
-        plt.suptitle(title, fontsize=24)
-        if filename_prefix:
-            fname = f"{filename_prefix}_{fname}"
-        plt.savefig(path / fname, format="png", bbox_inches="tight")
-        plt.close()
+
+            stem = f"predictions_{vname.lower()}"
+            if plot_through_time:
+                fname = f"{stem}_{iteration}_sample_{sample}_{split}.png"
+            else:
+                fname = f"{stem}_{split}.png"
+            if filename_prefix:
+                fname = f"{filename_prefix}_{fname}"
+            fig.savefig(path / fname, format="png", bbox_inches="tight")
+            plt.close(fig)
 
     def plot_savar_feature_maps(
         self,
