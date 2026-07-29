@@ -123,6 +123,7 @@ class ClimateDataModule(LightningDataModule):
         temp_teleconnection_prob: float = 0.10,
         temp_mode_jitter_frac: float = 0.15,
         temp_link_magnitude_range: tuple = (0.25, 0.40),
+        temp_grid_multiplier: int = 1,
         precip_kernel_sigma: float = 0.18,
         dual_channel_encoder: bool = False,
         temp_ar_diag_range: tuple = (0.5, 0.8),

@@ -203,6 +203,7 @@ def main(experiment_params, data_params, train_params, model_params, optim_param
             temp_teleconnection_prob=savar_params.temp_teleconnection_prob,
             temp_mode_jitter_frac=savar_params.temp_mode_jitter_frac,
             temp_link_magnitude_range=savar_params.temp_link_magnitude_range,
+            temp_grid_multiplier=savar_params.temp_grid_multiplier,
             precip_kernel_sigma=savar_params.precip_kernel_sigma,
             dual_channel_encoder=model_params.dual_channel_encoder,
             temp_ar_diag_range=savar_params.temp_ar_diag_range,
@@ -707,9 +708,17 @@ if __name__ == "__main__":
 
                 npc = int(savar_params.n_per_col)
                 slp_centres = np.asarray([_grid_slot_centre(i, npc) for i in range(n_slp)])
-                shift = float(savar_params.temp_mode_offset_frac) / npc
+                # Temp modes live on their own (possibly finer) grid — see
+                # savar_params.temp_grid_multiplier — and are displaced by a fraction of
+                # a TEMP tile, matching build_temp_modes. Using the SLP grid here would
+                # mis-estimate L_TW density whenever the multiplier is not 1.
+                npc_t = npc * int(getattr(savar_params, "temp_grid_multiplier", 1))
+                shift = float(savar_params.temp_mode_offset_frac) / npc_t
                 temp_centres = np.asarray(
-                    [[(c[0] + shift) % 1.0, (c[1] + shift) % 1.0] for c in (_grid_slot_centre(i, npc) for i in range(n_temp))]
+                    [
+                        [(c[0] + shift) % 1.0, (c[1] + shift) % 1.0]
+                        for c in (_grid_slot_centre(i, npc_t) for i in range(n_temp))
+                    ]
                 )
                 n_ltw = 0
                 for t in range(n_temp):

@@ -141,33 +141,52 @@ def build_temp_modes(
     rng: np.random.Generator,
     mode_offset_frac: float = DEFAULT_TEMP_MODE_OFFSET_FRAC,
     mode_jitter_frac: float = DEFAULT_TEMP_MODE_JITTER_FRAC,
+    grid_multiplier: int = 1,
 ) -> np.ndarray:
     """
     Build W_T spatial templates for temperature modes.
 
-    Reuses the n_per_col × n_per_col grid; picks ``n_temp_modes`` distinct grid
-    slots (without replacement) and places a random Gaussian blob in each.
+    Temp modes occupy one tile each of an ``(n_per_col * grid_multiplier)`` square grid, chosen without replacement, with
+    a random Gaussian blob in each. One blob per tile is what keeps the modes spatially separable — co-located
+    temp/SLP modes measured 92-98% collinear and made the benchmark ill-posed.
+
+    ``grid_multiplier`` decouples the temperature mode count from the SLP one. With the default of 1 the temp grid is
+    the SLP grid, so at most ``n_per_col**2`` temp modes fit — which forces ``n_temp <= n_slp`` even though physically
+    surface temperature has at least as many degrees of freedom as pressure (pressure is smooth and large-scale;
+    temperature is not). A multiplier of ``m`` gives ``m**2`` times the tiles, proportionally smaller, so temperature
+    can carry more modes than SLP while every mode still owns its own patch.
+
     Returns shape ``(n_temp_modes, nx, ny)``.
     """
     if n_temp_modes <= 0:
         return np.zeros((0, nx, ny))
-    n_slots = n_per_col**2
+    if grid_multiplier < 1:
+        raise ValueError(f"[TEMP] grid_multiplier must be >= 1, got {grid_multiplier}.")
+
+    npc_t = int(n_per_col * grid_multiplier)
+    if nx % npc_t or ny % npc_t:
+        raise ValueError(
+            f"[TEMP] field {nx}x{ny} is not divisible by the temp grid {npc_t} "
+            f"(n_per_col={n_per_col} * grid_multiplier={grid_multiplier}); tiles would be ragged."
+        )
+    cs_t = nx // npc_t  # temp tile size; equals comp_size when grid_multiplier == 1
+
+    n_slots = npc_t**2
     if n_temp_modes > n_slots:
         raise ValueError(
-            f"[TEMP] n_temp_modes ({n_temp_modes}) > n_per_col**2 ({n_slots}). "
-            "Reduce n_temp_modes or raise n_per_col."
+            f"[TEMP] n_temp_modes ({n_temp_modes}) > available tiles ({n_slots}) on a "
+            f"{npc_t}x{npc_t} temp grid. Raise savar_params.temp_grid_multiplier "
+            f"(currently {grid_multiplier}) or n_per_col, or reduce n_temp_modes."
         )
 
     slot_ids = rng.choice(n_slots, size=n_temp_modes, replace=False)
     modes = np.zeros((n_temp_modes, nx, ny))
     for t_idx, slot in enumerate(slot_ids):
-        k = slot // n_per_col
-        j = slot % n_per_col
-        x_start = k * comp_size
-        y_start = j * comp_size
-        modes[t_idx, x_start : x_start + comp_size, y_start : y_start + comp_size] = create_random_mode(
-            (comp_size, comp_size), random=True
-        )
+        k = slot // npc_t
+        j = slot % npc_t
+        x_start = k * cs_t
+        y_start = j * cs_t
+        modes[t_idx, x_start : x_start + cs_t, y_start : y_start + cs_t] = create_random_mode((cs_t, cs_t), random=True)
 
     # Displace the Temp modes off the SLP mode grid. Without this the tiles
     # coincide exactly and `create_random_mode` blobs are ~92-98% collinear with
@@ -177,8 +196,11 @@ def build_temp_modes(
     # physically sensible choice — thermal centres sit displaced from pressure
     # centres rather than on top of them. Wraparound keeps the field periodic.
     if mode_offset_frac:
-        shift_x = int(round(mode_offset_frac * comp_size))
-        shift_y = int(round(mode_offset_frac * comp_size))
+        # Offset by a fraction of the TEMP tile, not the SLP tile. Identical when
+        # grid_multiplier == 1; with a finer temp grid the analogous displacement is
+        # half a temp tile, and using the SLP tile would jump a mode several tiles.
+        shift_x = int(round(mode_offset_frac * cs_t))
+        shift_y = int(round(mode_offset_frac * cs_t))
         modes = np.roll(modes, shift=(shift_x, shift_y), axis=(1, 2))
 
     # Per-mode random jitter on top of the uniform half-tile offset. The uniform shift
@@ -187,7 +209,7 @@ def build_temp_modes(
     # regions have one dominant driver plus weaker secondaries; jitter recreates that
     # hierarchy. Rolled per mode (not per field) so each Temp centre moves independently.
     if mode_jitter_frac:
-        max_shift = mode_jitter_frac * comp_size
+        max_shift = mode_jitter_frac * cs_t  # temp tile, as above
         for t_idx in range(n_temp_modes):
             jx = int(round(rng.uniform(-max_shift, max_shift)))
             jy = int(round(rng.uniform(-max_shift, max_shift)))
@@ -479,6 +501,7 @@ def generate_temperature(
     link_signed: bool = DEFAULT_TEMP_LINK_SIGNED,
     teleconnection_prob: float = DEFAULT_TEMP_TELECONNECTION_PROB,
     link_magnitude_range: Tuple[float, float] = DEFAULT_TEMP_LINK_MAGNITUDE_RANGE,
+    grid_multiplier: int = 1,
 ) -> dict:
     """
     Build temperature modes/links, compute z_T, decode Temp field, save artefacts.
@@ -520,6 +543,7 @@ def generate_temperature(
         rng,
         mode_offset_frac=mode_offset_frac,
         mode_jitter_frac=mode_jitter_frac,
+        grid_multiplier=grid_multiplier,
     )
 
     # --- Mode centres for link building ---

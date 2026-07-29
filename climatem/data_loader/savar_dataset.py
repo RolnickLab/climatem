@@ -107,6 +107,7 @@ class SavarDataset(torch.utils.data.Dataset):
         temp_teleconnection_prob: float = 0.10,
         temp_mode_jitter_frac: float = 0.15,
         temp_link_magnitude_range: tuple = (0.25, 0.40),
+        temp_grid_multiplier: int = 1,
         dual_channel: bool = False,  # stack Temp as encoder variable 2 (goal architecture)
         temp_ar_diag_range: tuple = (0.5, 0.8),
         temp_slp_effect_strength: float = 0.4,
@@ -160,6 +161,7 @@ class SavarDataset(torch.utils.data.Dataset):
                 (temp_teleconnection_prob, f"_tel{temp_teleconnection_prob}"),
                 (temp_mode_jitter_frac, f"_jit{temp_mode_jitter_frac}"),
                 (True, f"_mag{temp_link_magnitude_range[0]}-{temp_link_magnitude_range[1]}"),
+                (temp_grid_multiplier != 1, f"_tgrid{temp_grid_multiplier}"),
             ):
                 if _active:
                     self.savar_name = f"{self.savar_name}{_suffix}"
@@ -234,6 +236,7 @@ class SavarDataset(torch.utils.data.Dataset):
         self.temp_teleconnection_prob = temp_teleconnection_prob
         self.temp_mode_jitter_frac = temp_mode_jitter_frac
         self.temp_link_magnitude_range = temp_link_magnitude_range
+        self.temp_grid_multiplier = temp_grid_multiplier
         self.temp_mode_offset_frac = temp_mode_offset_frac
         self.precip_kernel_sigma = precip_kernel_sigma
         self.dual_channel = dual_channel
@@ -609,6 +612,7 @@ class SavarDataset(torch.utils.data.Dataset):
                 temp_teleconnection_prob=self.temp_teleconnection_prob,
                 temp_mode_jitter_frac=self.temp_mode_jitter_frac,
                 temp_link_magnitude_range=self.temp_link_magnitude_range,
+                temp_grid_multiplier=self.temp_grid_multiplier,
                 precip_kernel_sigma=self.precip_kernel_sigma,
                 temp_ar_diag_range=self.temp_ar_diag_range,
                 temp_slp_effect_strength=self.temp_slp_effect_strength,

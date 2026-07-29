@@ -457,11 +457,12 @@ class savarParams:
         temp_slp_kernel_sigma_rel: float = None,  # Kernel width in units of MODE SPACING instead of absolute normalized units. When set, temp_slp_kernel_sigma := temp_slp_kernel_sigma_rel / n_per_col. Absolute sigma does not scale: mode spacing is 1/n_per_col, so a fixed 0.20 gives ~3.6 SLP drivers per Temp mode at n_per_col=3 but ~31 at n_per_col=10 — the non-local, near-degenerate L_TW this benchmark was cleaned up to avoid. 0.6 reproduces sigma=0.20 at n_per_col=3 and holds ~4 drivers per mode at every grid size. None = absolute (legacy behaviour).
         temp_link_signed: bool = True,  # Dipolar SLP→Temp signs (advection warms one flank, cools the other; cf. positive NAO = mild NW Europe AND cold Greenland). False = all-positive (old behaviour), which makes every Temp mode a positive sum of its drivers → collinearity. Applied to signs only, so |L_TW| and hence the GT adjacency are unchanged.
         temp_teleconnection_prob: float = 0.10,  # Fraction of NON-adjacent SLP modes that get a long-range link (ENSO-like). Magnitude drawn from temp_off_diag_range, NOT kernel-decayed — a real teleconnection is a strong remote driver, and a decayed one would fall below the identifiability floor and corrupt recall.
+        # Random per-mode displacement of Temp centres (fraction of the temp tile) on top of temp_mode_offset_frac. The regular grid leaves each Temp mode exactly equidistant from its 4 nearest SLP modes → identical edge magnitudes (a lattice artifact). Jitter gives the dominant-plus-weaker hierarchy real regions have. Keep well below 0.5 so modes stay spatially separable for Hungarian alignment.
         temp_mode_jitter_frac: float = 0.15,
-        temp_link_magnitude_range: tuple = (
-            0.25,
-            0.40,
-        ),  # |coef| range for ALL L_TW edges. Set from a MEASURED result: measure_edge_identifiability.py found the identifiability floor at |coef| ~0.222 (57-60% recovery below, 83-100% above), and the natural kernel range (0.146-0.255) put ~half the local edges under it — labelled GT but undetectable in principle. The kernel still decides WHICH edges exist and how they rank; this only sets their scale, so density and hierarchy are unchanged.  # Random per-mode displacement of Temp centres (fraction of comp_size) on top of temp_mode_offset_frac. The regular grid leaves each Temp mode exactly equidistant from its 4 nearest SLP modes → identical edge magnitudes (a lattice artifact). Jitter gives the dominant-plus-weaker hierarchy real regions have. Keep well below 0.5 so modes stay spatially separable for Hungarian alignment.
+        # |coef| range for ALL L_TW edges. Set from a MEASURED result: measure_edge_identifiability.py found the identifiability floor at |coef| ~0.222 (57-60% recovery below, 83-100% above), and the natural kernel range (0.146-0.255) put ~half the local edges under it — labelled GT but undetectable in principle. The kernel still decides WHICH edges exist and how they rank; this only sets their scale, so density and hierarchy are unchanged.
+        temp_link_magnitude_range: tuple = (0.25, 0.40),
+        # Temp modes sit one-per-tile on an (n_per_col * this) grid. 1 = share the SLP grid, which caps n_temp at n_per_col**2 and so forces n_temp <= n_slp. Raising it gives multiplier**2 times the tiles (proportionally smaller), letting temperature carry MORE modes than SLP — the physically realistic case, since pressure is smooth and large-scale while surface temperature is not. One blob per tile still guarantees spatial separability. Requires lat/lon divisible by n_per_col * multiplier.
+        temp_grid_multiplier: int = 1,
         temp_co2_effect_strength: float = 0.5,  # CO2 → Temp coefficient magnitude (positive)
         temp_aerosol_effect_strength: float = 0.3,  # aerosol → Temp coefficient magnitude (positive, per aerosol sign convention)
         # Gamma likelihood parameters (only used when enable_precip=True in v2 mode)
@@ -532,6 +533,7 @@ class savarParams:
         self.temp_teleconnection_prob = temp_teleconnection_prob
         self.temp_mode_jitter_frac = temp_mode_jitter_frac
         self.temp_link_magnitude_range = temp_link_magnitude_range
+        self.temp_grid_multiplier = temp_grid_multiplier
         self.temp_co2_effect_strength = temp_co2_effect_strength
         self.temp_aerosol_effect_strength = temp_aerosol_effect_strength
         # Gamma likelihood parameters
