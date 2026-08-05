@@ -992,9 +992,15 @@ class LatentTSDCD(nn.Module):
                     pz_params = self.transition_model(z, mask[:, :, o0:o1], i)
             else:
                 # Non-sharing path is uniform-d_z only (guarded at construction).
+                # Pass the FULL flat latent axis, not variable i's slice: the per-latent
+                # MLPs are built with input d*d_z*tau (the whole axis over tau lags) and the
+                # mask row mask[:, :, o0+k] spans all n_total sources, so slicing z here left
+                # z and mask with mismatched widths — every d > 1 run crashed in z.view().
+                # Cross-variable edges were also unreachable, which is the whole point of
+                # the joint graph. d = 1 is unaffected: there the slice WAS the full axis.
                 pz_params = torch.zeros(b, o1 - o0, 1, device=z.device)
                 for k in range(o1 - o0):
-                    pz_params[:, k] = self.transition_model(z[:, :, o0:o1][:, :, :, None], mask[:, :, o0 + k], i, k)
+                    pz_params[:, k] = self.transition_model(z, mask[:, :, o0 + k], i, k)
             mu[:, o0:o1] = pz_params[:, :, 0]
             std[:, o0:o1] = torch.exp(0.5 * self.transition_model.logvar[i])
 
