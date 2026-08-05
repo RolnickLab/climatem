@@ -13,6 +13,7 @@ Typical usage::
     train, valid = dataset.get_causal_data(tau=5, future_timesteps=1, ...)
 """
 
+import hashlib
 import os
 from pathlib import Path
 from typing import List, Optional, Sequence
@@ -25,6 +26,24 @@ from climatem.synthetic_data.graph_evaluation import extract_adjacency_matrix
 from climatem.utils import get_logger
 
 logger = get_logger(__name__)
+
+
+def _shorten_cache_key(full_key: str, head: str, max_len: int = 200) -> str:
+    """
+    Return a directory-safe cache key.
+
+    The SAVAR cache key gains one suffix per generation parameter and every path component is capped at 255 bytes by
+    the filesystem, which the accumulated key already exceeded ("File name too long"). Keys that still fit are returned
+    unchanged, so datasets generated before this change keep resolving instead of being needlessly regenerated. Longer
+    ones collapse to ``head`` plus a digest of the FULL key, so distinct parameter sets still map to distinct
+    directories. The full key is written into the dataset directory as ``dataset_key.txt``.
+    """
+    if len(full_key) <= max_len:
+        return full_key
+    digest = hashlib.sha1(full_key.encode("utf-8")).hexdigest()[:10]
+    short = f"{head}_{digest}"
+    logger.info("[SAVAR] cache key %d chars -> hashed dir '%s'", len(full_key), short)
+    return short
 
 
 class SavarDataset(torch.utils.data.Dataset):
@@ -108,6 +127,8 @@ class SavarDataset(torch.utils.data.Dataset):
         temp_mode_jitter_frac: float = 0.15,
         temp_link_magnitude_range: tuple = (0.25, 0.40),
         temp_grid_multiplier: int = 1,
+        slp_self_loop_lag: int = 1,
+        slp_persistence_range: tuple = (0.20, 0.60),
         dual_channel: bool = False,  # stack Temp as encoder variable 2 (goal architecture)
         temp_ar_diag_range: tuple = (0.5, 0.8),
         temp_slp_effect_strength: float = 0.4,
@@ -162,11 +183,27 @@ class SavarDataset(torch.utils.data.Dataset):
                 (temp_mode_jitter_frac, f"_jit{temp_mode_jitter_frac}"),
                 (True, f"_mag{temp_link_magnitude_range[0]}-{temp_link_magnitude_range[1]}"),
                 (temp_grid_multiplier != 1, f"_tgrid{temp_grid_multiplier}"),
+                (True, f"_pers{slp_persistence_range[0]}-{slp_persistence_range[1]}sl{slp_self_loop_lag}"),
             ):
                 if _active:
                     self.savar_name = f"{self.savar_name}{_suffix}"
         if enable_slow_dynamics:
             self.savar_name = f"{self.savar_name}_slow{slow_drift_correlation_time}"
+
+        # The cache key grows by one suffix per generation parameter, and every path
+        # component is capped at 255 bytes by the filesystem — the accumulated key
+        # already blew past it and generation died with "File name too long". Keep the
+        # descriptive name whenever it fits (so datasets generated before this change
+        # still resolve and are not needlessly regenerated) and fall back to a short
+        # readable head plus a digest of the FULL key when it does not. The digest is
+        # over the complete key, so distinct parameter sets still map to distinct
+        # directories. The full key is written into the directory as dataset_key.txt
+        # so a hashed folder can still be identified.
+        self.savar_full_key = self.savar_name
+        self.savar_name = _shorten_cache_key(
+            self.savar_name,
+            head=f"m_{n_per_col ** 2}_tl_{time_len}_dif_{difficulty}{f'_temp{n_temp_latents}' if enable_temp else ''}",
+        )
 
         # SAVAR data is stored in a subfolder named after the dataset
         self.savar_dataset_dir = self.output_save_dir / self.savar_name
@@ -237,6 +274,8 @@ class SavarDataset(torch.utils.data.Dataset):
         self.temp_mode_jitter_frac = temp_mode_jitter_frac
         self.temp_link_magnitude_range = temp_link_magnitude_range
         self.temp_grid_multiplier = temp_grid_multiplier
+        self.slp_self_loop_lag = slp_self_loop_lag
+        self.slp_persistence_range = slp_persistence_range
         self.temp_mode_offset_frac = temp_mode_offset_frac
         self.precip_kernel_sigma = precip_kernel_sigma
         self.dual_channel = dual_channel
@@ -613,6 +652,8 @@ class SavarDataset(torch.utils.data.Dataset):
                 temp_mode_jitter_frac=self.temp_mode_jitter_frac,
                 temp_link_magnitude_range=self.temp_link_magnitude_range,
                 temp_grid_multiplier=self.temp_grid_multiplier,
+                slp_self_loop_lag=self.slp_self_loop_lag,
+                slp_persistence_range=self.slp_persistence_range,
                 precip_kernel_sigma=self.precip_kernel_sigma,
                 temp_ar_diag_range=self.temp_ar_diag_range,
                 temp_slp_effect_strength=self.temp_slp_effect_strength,
@@ -627,6 +668,13 @@ class SavarDataset(torch.utils.data.Dataset):
             )
             time_steps = data.shape[1]
             data = data.T.reshape((time_steps, self.lat, self.lon))
+
+            # Record the full cache key so a hashed directory name can still be traced
+            # back to the parameters that produced it.
+            try:
+                (self.savar_dataset_dir / "dataset_key.txt").write_text(f"{self.savar_full_key}\n")
+            except OSError as exc:  # non-fatal: the dataset itself is already written
+                logger.warning("[SAVAR] could not write dataset_key.txt: %s", exc)
 
             self._load_mode_artifacts()
 

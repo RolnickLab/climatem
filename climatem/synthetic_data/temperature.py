@@ -522,6 +522,15 @@ def generate_temperature(
     rng = np.random.default_rng(random_seed)
     n_slp = slp_mode_weights.shape[0]
     T = slp_field.shape[1]
+    # SAVAR emits the CO2 latent as a 1-D (time,) series — a single scalar forcing — while
+    # aerosols come out as (n_aerosol, time). Everything below indexes forcings as
+    # (n_forcing, time), so promote the 1-D case here. Without this, n_co2 is read as the
+    # NUMBER OF TIMESTEPS, L_TF_co2 is built with one column per timestep, and generation
+    # dies indexing a 1-D array with two indices as soon as is_forced=True.
+    if co2_trajectory is not None:
+        co2_trajectory = np.atleast_2d(co2_trajectory)
+    if aerosol_trajectory is not None:
+        aerosol_trajectory = np.atleast_2d(aerosol_trajectory)
     n_co2 = 0 if co2_trajectory is None else co2_trajectory.shape[0]
     n_aer = 0 if aerosol_trajectory is None else aerosol_trajectory.shape[0]
 

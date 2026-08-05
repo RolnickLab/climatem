@@ -33,21 +33,32 @@ export TORCH_CPP_LOG_LEVEL=INFO
 # An ABSOLUTE path works (pathlib drops the left operand), but a relative one like
 # `configs/foo.json` gets doubled into `.../configs/configs/foo.json`. So resolve to an
 # absolute path here and fail early with a clear message instead of inside torchrun.
+#
+# Any remaining arguments are forwarded verbatim to main_picabu.py, so per-run overrides
+# work alongside (or without) a config path:
+#   ./run_single_jsonfile.sh                                    # default config
+#   ./run_single_jsonfile.sh other.json                         # different config
+#   ./run_single_jsonfile.sh --hp optim_params.crps_coeff=0     # default config + override
 REPO="$HOME/projects/climatem"
-CONFIG="${1:-$REPO/configs/single_param_file_savar.json}"
-if [ ! -f "$CONFIG" ]; then
-    for cand in "$REPO/$CONFIG" "$REPO/configs/$(basename "$CONFIG")"; do
-        if [ -f "$cand" ]; then CONFIG="$cand"; break; fi
-    done
+CONFIG="$REPO/configs/single_param_file_savar.json"
+# Treat the first argument as the config only when it is not itself a flag; otherwise it
+# belongs to main_picabu.py and must not be swallowed here.
+if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then
+    CONFIG="$1"
+    shift
+    if [ ! -f "$CONFIG" ]; then
+        for cand in "$REPO/$CONFIG" "$REPO/configs/$(basename "$CONFIG")"; do
+            if [ -f "$cand" ]; then CONFIG="$cand"; break; fi
+        done
+    fi
 fi
 if [ ! -f "$CONFIG" ]; then
-    echo "ERROR: config not found: ${1:-<default>}" >&2
-    echo "Tried: $CONFIG, $REPO/${1:-}, $REPO/configs/$(basename "${1:-}")" >&2
+    echo "ERROR: config not found: $CONFIG" >&2
     exit 1
 fi
 CONFIG="$(readlink -f "$CONFIG")"
 
-echo "=== calling accelerate with config: $CONFIG"
+echo "=== calling accelerate with config: $CONFIG ${*:+| overrides: $*}"
 
 # Make sure to change program file path to correct dir
 accelerate launch \
@@ -58,4 +69,4 @@ accelerate launch \
     --num_processes=1 \
     --num_machines=1 \
     --gpu_ids='all' \
-    $HOME/projects/climatem/scripts/main_picabu.py --config-path "$CONFIG"
+    $HOME/projects/climatem/scripts/main_picabu.py --config-path "$CONFIG" "$@"

@@ -1269,6 +1269,163 @@ class SavarPlotter(Plotter):
         plt.close()
         logger.info(f"Saved aerosol forcing comparison to {fname}")
 
+    def plot_edge_recoverability_audit(self, learner, adj, iteration: int, path, plot_through_time: bool = True):
+        """
+        Ask where causal edges are lost: the representation, or the graph machinery.
+
+        For every ground-truth SLP->SLP edge this compares three things:
+
+        * whether ordinary least squares on the model's OWN learned latents can detect it
+          (i.e. the information survives the encoder), and
+        * whether the model's learned adjacency actually contains it.
+
+        An edge that OLS finds in the learned latents but the graph drops is not a
+        representation failure and not a benchmark limitation — it is the edge-selection
+        machinery discarding recoverable structure. This plot exists because that gap was
+        invisible in every other diagnostic: mode alignment read 1.00 while 8/8 weak
+        cross-links were being thrown away.
+
+        The right-hand panel shows where the sparsity budget actually went, per block,
+        since the budget being spent on spurious edges is the mechanism behind the loss.
+        """
+        import csv as _csv
+
+        from scipy.optimize import linear_sum_assignment
+
+        savar_ds = getattr(getattr(learner, "datamodule", None), "savar", None)
+        ds_dir = getattr(savar_ds, "savar_dataset_dir", None)
+        if ds_dir is None:
+            logger.info("[edge audit] no savar dataset dir; skipping.")
+            return
+        links_csv = Path(ds_dir) / "links_coeffs.csv"
+        savar_npy = Path(ds_dir) / "savar.npy"
+        if not (links_csv.exists() and savar_npy.exists()):
+            logger.info("[edge audit] links_coeffs.csv or savar.npy missing; skipping.")
+            return
+
+        inner = getattr(learner.model, "module", learner.model)
+        n_slp = int(getattr(inner, "n_climate_per_var", [inner.d_z])[0])
+        tau = int(adj.shape[0])
+
+        # Ground-truth SLP->SLP coefficients
+        gt = np.zeros((tau, n_slp, n_slp))
+        with open(links_csv) as fh:
+            for row in _csv.DictReader(fh):
+                k, j = int(row["Component"]), int(row["Link"])
+                lag, coef = abs(int(row["Lag"])), float(row["Coefficient"])
+                if k < n_slp and j < n_slp and 1 <= lag <= tau:
+                    gt[lag - 1, k, j] = coef
+
+        # The model's OWN latents, straight through its encoder
+        try:
+            enc = inner.autoencoder.get_w_encoder().detach().cpu().numpy()[0]  # (d_z, d_x)
+            field = np.load(savar_npy)  # (spatial, time)
+            z = enc[:n_slp] @ field
+            # The learned latents come out in the model's own arbitrary order and sign,
+            # so they must be matched to the ground-truth latents before any edge-by-edge
+            # comparison. Without this the audit compares mismatched pairs and reports
+            # real structure as unrecoverable — the exact opposite of the truth.
+            z_gt = np.load(Path(ds_dir) / "mode_weights.npy").reshape(-1, field.shape[0])[:n_slp] @ field
+            corr = np.zeros((n_slp, n_slp))
+            for a in range(n_slp):
+                for b in range(n_slp):
+                    corr[a, b] = np.corrcoef(z_gt[a], z[b])[0, 1]
+            rows_, cols_ = linear_sum_assignment(-np.abs(corr))
+            z = z[cols_] * np.sign(corr[rows_, cols_])[:, None]
+            logger.info("[edge audit] latent alignment |corr| min=%.2f", np.abs(corr[rows_, cols_]).min())
+        except Exception as exc:  # pragma: no cover - diagnostic must never break training
+            logger.warning("[edge audit] could not build learned latents: %s", exc)
+            return
+
+        # OLS on the learned latents: which GT edges are statistically present?
+        T = z.shape[1]
+        zs = (z - z.mean(1, keepdims=True)) / (z.std(1, keepdims=True) + 1e-12)
+        X = np.concatenate([zs[:, tau - lag : T - lag] for lag in range(1, tau + 1)], axis=0).T
+        Y = zs[:, tau:].T
+        beta_hat, *_ = np.linalg.lstsq(X, Y, rcond=None)
+        resid = Y - X @ beta_hat
+        dof = max(X.shape[0] - X.shape[1], 1)
+        xtxinv = np.linalg.pinv(X.T @ X)
+        est = beta_hat.T.reshape(n_slp, tau, n_slp).transpose(1, 0, 2)
+
+        coefs, ols_ok, model_ok = [], [], []
+        for lag in range(tau):
+            for k in range(n_slp):
+                for j in range(n_slp):
+                    if gt[lag, k, j] <= 1e-3:
+                        continue
+                    se = np.sqrt(xtxinv[lag * n_slp + j, lag * n_slp + j] * (resid[:, k] ** 2).sum() / dof)
+                    # gt/est are indexed by (lag - 1); the learned adjacency is stored
+                    # OLDEST-FIRST, so lag L lives at index tau - L. Mixing the two
+                    # conventions silently compares different lags.
+                    adj_idx = tau - (lag + 1)
+                    coefs.append(abs(gt[lag, k, j]))
+                    ols_ok.append(abs(est[lag, k, j]) / max(se, 1e-12) > 4.0)
+                    model_ok.append(abs(adj[adj_idx, k, j]) > 0.5)
+        if not coefs:
+            logger.info("[edge audit] no GT SLP edges found; skipping.")
+            return
+        coefs = np.asarray(coefs)
+        ols_ok = np.asarray(ols_ok)
+        model_ok = np.asarray(model_ok)
+
+        fig, axs = plt.subplots(1, 2, figsize=(13.5, 5.0), layout="constrained")
+
+        ax = axs[0]
+        rng = np.random.default_rng(0)
+        jitter = rng.uniform(-0.16, 0.16, size=coefs.size)
+        for mask, colour, label in (
+            (model_ok, "#2E8B74", "found by the model"),
+            (~model_ok & ols_ok, "#B0453C", "RECOVERABLE but dropped"),
+            (~model_ok & ~ols_ok, "#9AA5B1", "not recoverable"),
+        ):
+            if mask.any():
+                ax.scatter(coefs[mask], jitter[mask], s=70, alpha=0.85, color=colour, label=label, edgecolor="white")
+        ax.axhline(0, color="#CBD3DA", lw=1, zorder=0)
+        ax.set_yticks([])
+        ax.set_xlabel("true |coefficient| of the ground-truth edge")
+        ax.set_xlim(left=0)
+        n_drop = int((~model_ok & ols_ok).sum())
+        ax.set_title(
+            f"SLP->SLP edges: {int(model_ok.sum())}/{coefs.size} found by the model\n"
+            f"{n_drop} are detectable in its own latents but dropped",
+            fontsize=11,
+        )
+        ax.legend(loc="upper right", fontsize=9, framealpha=0.95)
+
+        # Where the edge budget actually went
+        ax = axs[1]
+        off = int(getattr(inner, "offsets", [0, n_slp])[1]) if hasattr(inner, "offsets") else n_slp
+        blocks = {
+            "SLP->SLP": (slice(0, n_slp), slice(0, n_slp)),
+            "SLP->Temp": (slice(off, adj.shape[1]), slice(0, n_slp)),
+            "Temp->Temp": (slice(off, adj.shape[1]), slice(off, adj.shape[2])),
+        }
+        names = list(blocks)
+        learned = [int((np.abs(adj[:, r, c]) > 0.5).sum()) for r, c in blocks.values()]
+        gt_counts = [int((gt > 1e-3).sum()), None, None]
+        gt_adj = getattr(getattr(learner, "datamodule", None), "savar_gt_adj", None)
+        if gt_adj is not None:
+            g = np.abs(np.asarray(gt_adj))
+            if g.shape[0] == tau and g.shape[1] >= adj.shape[1]:
+                gt_counts = [int((g[:, r, c] > 1e-3).sum()) for r, c in blocks.values()]
+        xs = np.arange(len(names))
+        ax.bar(xs - 0.2, [c if c is not None else 0 for c in gt_counts], 0.4, label="ground truth", color="#9AA5B1")
+        ax.bar(xs + 0.2, learned, 0.4, label="learned", color="#3E6FB0")
+        ax.set_xticks(xs)
+        ax.set_xticklabels(names)
+        ax.set_ylabel("edge count")
+        ax.set_title(f"Edge budget allocation (total learned {int(np.sum(learned))})", fontsize=11)
+        ax.legend(fontsize=9)
+
+        fig.suptitle(f"Edge recoverability audit — iteration {iteration}", fontsize=13)
+        fname = f"edge_recoverability_{iteration}.png" if plot_through_time else "edge_recoverability.png"
+        fig.savefig(Path(path) / fname, format="png", bbox_inches="tight")
+        plt.close(fig)
+        logger.info(
+            "[edge audit] SLP->SLP %d/%d found; %d recoverable-but-dropped", int(model_ok.sum()), coefs.size, n_drop
+        )
+
     def plot_decoder_connectivity_heatmap(
         self,
         learner,
@@ -4961,6 +5118,19 @@ class SavarPlotter(Plotter):
                         getattr(self, name)(*args)
                     except Exception as exc:
                         logger.warning("[slow-dyn plots @ end] %s failed: %s", name, exc, exc_info=True)
+
+        # Standing diagnostic: does the graph keep the structure its own latents contain?
+        # Cheap and always on — the gap it exposes was invisible in every other plot.
+        try:
+            self.plot_edge_recoverability_audit(
+                learner=learner,
+                adj=adj,
+                iteration=learner.iteration,
+                path=learner.plots_path,
+                plot_through_time=learner.plot_params.plot_through_time,
+            )
+        except Exception as exc:  # never let a diagnostic kill a run
+            logger.warning("[edge audit] skipped: %s", exc)
 
         logger.info("Completed SAVAR-specific plotting")
 

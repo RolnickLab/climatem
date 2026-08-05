@@ -204,6 +204,8 @@ def main(experiment_params, data_params, train_params, model_params, optim_param
             temp_mode_jitter_frac=savar_params.temp_mode_jitter_frac,
             temp_link_magnitude_range=savar_params.temp_link_magnitude_range,
             temp_grid_multiplier=savar_params.temp_grid_multiplier,
+            slp_self_loop_lag=savar_params.slp_self_loop_lag,
+            slp_persistence_range=savar_params.slp_persistence_range,
             precip_kernel_sigma=savar_params.precip_kernel_sigma,
             dual_channel_encoder=model_params.dual_channel_encoder,
             temp_ar_diag_range=savar_params.temp_ar_diag_range,
@@ -334,7 +336,7 @@ def main(experiment_params, data_params, train_params, model_params, optim_param
     # keeps every run intact. rollout_bf.py resolves the newest match for a base name, so
     # existing untimestamped directories still work.
     run_stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    exp_path = exp_path / f"{name}_{run_stamp}"
+    exp_path = exp_path / f"{run_stamp}__{name}"
     os.makedirs(exp_path, exist_ok=True)
     logger.info("[run dir] %s", exp_path)
 

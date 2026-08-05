@@ -463,6 +463,9 @@ class savarParams:
         temp_link_magnitude_range: tuple = (0.25, 0.40),
         # Temp modes sit one-per-tile on an (n_per_col * this) grid. 1 = share the SLP grid, which caps n_temp at n_per_col**2 and so forces n_temp <= n_slp. Raising it gives multiplier**2 times the tiles (proportionally smaller), letting temperature carry MORE modes than SLP — the physically realistic case, since pressure is smooth and large-scale while surface temperature is not. One blob per tile still guarantees spatial separability. Requires lat/lon divisible by n_per_col * multiplier.
         temp_grid_multiplier: int = 1,
+        # SLP persistence. The self-link sits at this lag with a magnitude drawn from slp_persistence_range, and is NOT scaled by difficulty. Previously the self-link went to a uniformly random lag in [1, tau] and was halved with everything else, leaving z_W essentially white (measured lag-1 autocorrelation 0.007, best-possible one-step R^2 only 0.106) — which makes the emulation task meaningless and is unphysical: real monthly SLP/teleconnection indices carry lag-1 autocorrelation ~0.2-0.5. Cross-links keep their random lags and difficulty scaling, since those are the structure to discover.
+        slp_self_loop_lag: int = 1,
+        slp_persistence_range: tuple = (0.20, 0.60),
         temp_co2_effect_strength: float = 0.5,  # CO2 → Temp coefficient magnitude (positive)
         temp_aerosol_effect_strength: float = 0.3,  # aerosol → Temp coefficient magnitude (positive, per aerosol sign convention)
         # Gamma likelihood parameters (only used when enable_precip=True in v2 mode)
@@ -534,6 +537,8 @@ class savarParams:
         self.temp_mode_jitter_frac = temp_mode_jitter_frac
         self.temp_link_magnitude_range = temp_link_magnitude_range
         self.temp_grid_multiplier = temp_grid_multiplier
+        self.slp_self_loop_lag = slp_self_loop_lag
+        self.slp_persistence_range = slp_persistence_range
         self.temp_co2_effect_strength = temp_co2_effect_strength
         self.temp_aerosol_effect_strength = temp_aerosol_effect_strength
         # Gamma likelihood parameters

@@ -216,6 +216,8 @@ class CausalClimateDataModule(ClimateDataModule):
                     temp_mode_jitter_frac=getattr(self.hparams, "temp_mode_jitter_frac", 0.15),
                     temp_link_magnitude_range=getattr(self.hparams, "temp_link_magnitude_range", (0.25, 0.40)),
                     temp_grid_multiplier=getattr(self.hparams, "temp_grid_multiplier", 1),
+                    slp_self_loop_lag=getattr(self.hparams, "slp_self_loop_lag", 1),
+                    slp_persistence_range=getattr(self.hparams, "slp_persistence_range", (0.20, 0.60)),
                     precip_kernel_sigma=getattr(self.hparams, "precip_kernel_sigma", 0.18),
                     dual_channel=getattr(self.hparams, "dual_channel_encoder", False),
                     temp_ar_diag_range=getattr(self.hparams, "temp_ar_diag_range", (0.5, 0.8)),

@@ -184,10 +184,11 @@ def main(
     if base_path.exists():
         exp_path = base_path
     else:
-        matches = sorted(p for p in exp_path.glob(f"{name}_*") if p.is_dir())
+        matches = sorted(p for p in exp_path.glob(f"*__{name}") if p.is_dir())
         if not matches:
             raise ValueError(f"Results path {base_path} does not exist. Are you using the same parameters?")
-        # Timestamps are %Y%m%d-%H%M%S, so lexicographic order is chronological.
+        # Run dirs are '<timestamp>__<config name>' and the timestamp is
+        # %Y%m%d-%H%M%S, so lexicographic order is chronological.
         exp_path = matches[-1]
         if len(matches) > 1:
             print(f"[rollout] {len(matches)} runs match this config; using newest: {exp_path.name}")

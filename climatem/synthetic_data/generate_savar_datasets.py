@@ -151,14 +151,39 @@ def create_circular_mode(shape, radius=10):
     return mode
 
 
-def create_links_coeffs(n_modes, prob_edge=0.2, tau=5, a=4, b=8, difficulty="easy"):
+def create_links_coeffs(
+    n_modes,
+    prob_edge=0.2,
+    tau=5,
+    a=4,
+    b=8,
+    difficulty="easy",
+    self_loop_lag=1,
+    persistence_range=(0.20, 0.60),
+):
     """
     Build a randomised causal link structure for *n_modes* latent components.
 
-    Every component receives exactly one autoregressive (self-)link at a random
-    lag in ``[1, tau]``.  Cross-component links are added with probability
-    *prob_edge*, subject to a stability guard that keeps the total absolute
-    coefficient for each target below 1.
+    Every component receives exactly one autoregressive (self-)link, placed at
+    ``self_loop_lag`` with a coefficient drawn from ``persistence_range``.
+    Cross-component links are added with probability *prob_edge* at random lags,
+    subject to a stability guard that keeps the total absolute coefficient for
+    each target below 1.
+
+    Persistence is deliberately separated from the cross-links:
+
+    * The self-link sits at **lag 1** and its magnitude is **not** scaled by
+      ``difficulty``.  Previously it was placed at a uniformly random lag in
+      ``[1, tau]`` and halved/quartered along with everything else, which left
+      the SLP latents essentially white — measured lag-1 autocorrelation 0.007,
+      and a best-possible one-step R^2 of only 0.106.  That makes the emulation
+      task meaningless: there is almost nothing to predict, so a good and a bad
+      emulator score alike.  It is also unphysical, since real monthly SLP and
+      teleconnection indices carry lag-1 autocorrelation of roughly 0.2-0.5, and
+      a mode whose only self-link sits five steps back has no physical analogue.
+    * Cross-component links keep their random lags and their ``difficulty``
+      scaling, because those are the structure the method has to discover and
+      they are what should control discovery difficulty.
 
     Parameters
     ----------
@@ -188,14 +213,10 @@ def create_links_coeffs(n_modes, prob_edge=0.2, tau=5, a=4, b=8, difficulty="eas
     for k in range(n_modes):
         val = 0
         links_coeffs[k] = []
-        auto_reg_tau = np.random.choice(np.arange(1, tau + 1))
-        # Draw coefficient magnitude from Beta(a=4, b=8); mean ~0.33, right-skewed
-        r = beta.rvs(a, b)
-        if difficulty == "med_hard":
-            r /= 2
-        if difficulty == "hard":
-            r /= 4
-        links_coeffs[k].append(((k, -auto_reg_tau), int(r * 100) / 100))
+        # Persistence: one self-link at a fixed short lag, magnitude drawn from
+        # persistence_range and NOT scaled by difficulty (see docstring).
+        r = float(np.random.uniform(*persistence_range))
+        links_coeffs[k].append(((k, -int(self_loop_lag)), int(r * 100) / 100))
         val += int(r * 100) / 100
         arr = np.arange(n_modes)
         np.random.shuffle(arr)
@@ -214,6 +235,31 @@ def create_links_coeffs(n_modes, prob_edge=0.2, tau=5, a=4, b=8, difficulty="eas
                     # to help ensure VAR stability
                     if val < 1:
                         links_coeffs[k].append(((j, -auto_reg_tau), int(r * 100) / 100))
+
+    # Guarantee the deepest lag is populated. SAVAR INFERS its memory depth as
+    # `tau_max = max(abs(lag))` over the links, so if no link happens to land on
+    # `tau` the generated process silently has a shorter memory than the model is
+    # configured for, and the shapes disagree downstream. This used to be covered
+    # by accident: every self-link took a uniformly random lag in [1, tau], so with
+    # several modes lag `tau` was nearly always hit. Pinning self-links to lag 1 for
+    # persistence removed that accident — measured 18% of seeds at n_modes=4 came out
+    # short. Retarget one existing cross-link (or add one if there are none) so
+    # tau_max == tau always.
+    if n_modes > 1 and not any(abs(lag) == tau for links in links_coeffs.values() for (_, lag), _ in links):
+        candidates = [(k, i) for k, links in links_coeffs.items() for i, ((src, _), _) in enumerate(links) if src != k]
+        if candidates:
+            k, i = candidates[np.random.randint(len(candidates))]
+            (src, _), coef = links_coeffs[k][i]
+            links_coeffs[k][i] = ((src, -tau), coef)
+        else:
+            k = int(np.random.randint(n_modes))
+            j = int((k + 1) % n_modes)
+            r = beta.rvs(a, b)
+            if difficulty == "med_hard":
+                r /= 2
+            if difficulty == "hard":
+                r /= 4
+            links_coeffs[k].append(((j, -tau), int(r * 100) / 100))
     return links_coeffs
 
 
@@ -533,6 +579,8 @@ def generate_save_savar_data(  # noqa: C901
     temp_mode_jitter_frac=0.15,
     temp_link_magnitude_range=(0.25, 0.40),
     temp_grid_multiplier=1,
+    slp_self_loop_lag=1,
+    slp_persistence_range=(0.20, 0.60),
     precip_kernel_sigma=0.18,
     temp_ar_diag_range=(0.5, 0.8),
     temp_slp_effect_strength=0.4,
@@ -705,7 +753,14 @@ def generate_save_savar_data(  # noqa: C901
         prob = 1 / 2  # (N + 2*N / 2)/N^2
 
     # Create climate mode links (N x N)
-    climate_links_coeffs = create_links_coeffs(N, prob_edge=prob, tau=tau, difficulty=difficulty)
+    climate_links_coeffs = create_links_coeffs(
+        N,
+        prob_edge=prob,
+        tau=tau,
+        difficulty=difficulty,
+        self_loop_lag=slp_self_loop_lag,
+        persistence_range=slp_persistence_range,
+    )
 
     # One good thing of SAVAR is that if the underlying process is stable and stationary, then SAVAR is also both.
     # Independently of W. This is, we only need to check for stationarity of \PHI and not of W^+\PHI W
