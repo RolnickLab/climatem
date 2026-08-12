@@ -1069,6 +1069,7 @@ class TrainingLatent:
                         iteration=self.iteration,
                         valid=False,
                         plot_through_time=self.plot_params.plot_through_time,
+                        learner=self,
                     )
 
                     self.plotter.plot_compare_predictions_savar(
@@ -1083,6 +1084,7 @@ class TrainingLatent:
                         iteration=self.iteration,
                         valid=False,
                         plot_through_time=self.plot_params.plot_through_time,
+                        learner=self,
                     )
 
                     self.plotter.plot_compare_predictions_savar(
@@ -1097,6 +1099,7 @@ class TrainingLatent:
                         iteration=self.iteration,
                         valid=False,
                         plot_through_time=self.plot_params.plot_through_time,
+                        learner=self,
                     )
 
                     # Per-variable skill against the benchmark's own predictability
@@ -1504,6 +1507,7 @@ class TrainingLatent:
                         iteration=self.iteration,
                         valid=True,
                         plot_through_time=self.plot_params.plot_through_time,
+                        learner=self,
                     )
 
                     self.plotter.plot_compare_predictions_savar(
@@ -1518,6 +1522,7 @@ class TrainingLatent:
                         iteration=self.iteration,
                         valid=True,
                         plot_through_time=self.plot_params.plot_through_time,
+                        learner=self,
                     )
 
                     self.plotter.plot_compare_predictions_savar(
@@ -1532,6 +1537,7 @@ class TrainingLatent:
                         iteration=self.iteration,
                         valid=True,
                         plot_through_time=self.plot_params.plot_through_time,
+                        learner=self,
                     )
 
                     # Per-variable skill against the benchmark ceiling — see the train pass.

@@ -284,7 +284,10 @@ def main(experiment_params, data_params, train_params, model_params, optim_param
             forcing_arch=model_params.forcing_arch,
             # Phase 3: pass W_P / n_precip_latents only when both are available.
             n_precip_latents=model_params.n_precip_latents,
+            # Supplies W_P's SHAPE only when learn_precip_w is True (the default); its GT
+            # values are then never read, so no ground truth reaches the model.
             precip_w_init=getattr(datamodule, "precip_w", None),
+            learn_precip_w=getattr(model_params, "learn_precip_w", True),
             # v2: Temp head + Gamma-shape channel. Values default to None/0 in the
             # model constructor, so old configs behave identically.
             n_temp_latents=getattr(model_params, "n_temp_latents", 0),
@@ -454,6 +457,12 @@ def main(experiment_params, data_params, train_params, model_params, optim_param
             # the cosine quality gate fails.
             try:
                 trainer.plotter.plot_precip_L_matrices(L_learned, gt_L, exp_path, trainer=trainer)
+                # The honest score once W_P is learned: L on its own is only meaningful
+                # while W_P is frozen to the true patterns, because then L is the only
+                # place structure can live. This compares the COMPOSED rainfall map.
+                trainer.plotter.plot_precip_effective_patterns(
+                    trainer, exp_path, iteration=trainer.iteration, plot_through_time=False
+                )
                 trainer.plotter.plot_precip_reconstruction(
                     trainer, datamodule, experiment_params.lat, experiment_params.lon, exp_path
                 )

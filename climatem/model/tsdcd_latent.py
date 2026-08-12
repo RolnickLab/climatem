@@ -243,7 +243,7 @@ class PrecipHead(nn.Module):
 
     **Legacy (Gaussian MSE)**   — when z_t is None. Matches the Phase 3 design:
         z_P(t)    = L @ z_W(t)                (learnable L, (n_precip, n_slp))
-        pr_pred   = W_P_flat @ z_P(t)         (frozen W_P)
+        pr_pred   = W_P_flat @ z_P(t)         (W_P, learned by default)
         loss      = MSE(pr_pred, gt_precip)   (computed by the caller)
 
     **v2 (Gamma likelihood)**   — when z_t is provided. Matches the diagram:
@@ -265,6 +265,7 @@ class PrecipHead(nn.Module):
         n_temp_latents: int = 0,
         w_k_init: "np.ndarray | None" = None,
         k_min: float = 0.5,
+        learn_w_p: bool = True,
     ):
         super().__init__()
         if w_p_init.ndim != 3:
@@ -282,9 +283,22 @@ class PrecipHead(nn.Module):
         self.L = nn.Parameter(torch.empty(n_precip_latents, n_slp_latents))
         nn.init.normal_(self.L, mean=0.0, std=0.1)
 
-        # Frozen decoder W_P; stored as a buffer so .to(device) moves it and state_dict saves it.
-        w_p_flat = torch.as_tensor(w_p_init.reshape(n_p, -1), dtype=torch.float32)
-        self.register_buffer("w_p_flat", w_p_flat)
+        # Precip decoder W_P. LEARNED by default: freezing it to w_p_init handed the model
+        # the true precipitation patterns straight from precip_mode_weights.npy, so any
+        # precip result was given rather than earned — the model never had to discover where
+        # rain falls. Only w_p_init's SHAPE is used when learning; its values are ignored, so
+        # no ground truth reaches the model. Set learn_w_p=False to restore the frozen-GT
+        # behaviour, which is now an explicit ablation ("how much does knowing W_P buy?")
+        # rather than the default.
+        if learn_w_p:
+            w_p_flat = torch.empty(n_p, self.spatial)
+            nn.init.normal_(w_p_flat, mean=0.0, std=0.1)
+            self.w_p_flat = nn.Parameter(w_p_flat)
+        else:
+            # Stored as a buffer so .to(device) moves it and state_dict saves it.
+            w_p_flat = torch.as_tensor(w_p_init.reshape(n_p, -1), dtype=torch.float32)
+            self.register_buffer("w_p_flat", w_p_flat)
+        self.learn_w_p = bool(learn_w_p)
 
         # v2 Gamma-shape channel. Learnable W_k: (spatial, n_temp); initialised from
         # GT projector when provided (so early training doesn't need to discover the
@@ -484,9 +498,12 @@ class LatentTSDCD(nn.Module):
         n_forced_latents_aerosol: int = 2,
         forcing_arch: str = "baseline",
         # Phase 3: optional PrecipHead. When n_precip_latents > 0 and precip_w_init is
-        # provided, a learnable z_W -> z_P mask and a frozen W_P decoder are added.
+        # provided, a learnable z_W -> z_P mask and a W_P decoder are added. W_P is LEARNED
+        # by default; precip_w_init then supplies only its shape, never its values.
         n_precip_latents: int = 0,
         precip_w_init: "np.ndarray | None" = None,
+        # False restores the old frozen-GT W_P, kept as an explicit ablation.
+        learn_precip_w: bool = True,
         # v2: optional TempHead + Gamma-shape channel in PrecipHead. All three default
         # to disabled — old configs behave identically.
         n_temp_latents: int = 0,
@@ -670,6 +687,7 @@ class LatentTSDCD(nn.Module):
                 w_p_init=precip_w_init,
                 n_temp_latents=n_temp_eff,
                 w_k_init=w_k_init_eff,
+                learn_w_p=learn_precip_w,
                 k_min=gamma_k_min,
             )
             logger.info(

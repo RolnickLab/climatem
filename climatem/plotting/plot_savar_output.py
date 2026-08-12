@@ -499,6 +499,33 @@ class SavarPlotter(Plotter):
         logger.info(f"Aerosol latent correlations: avg={avg_corr:.4f}, max={max_corr:.4f}")
         logger.info(f"Aerosol latent correlations: avg={avg_corr:.4f}, max={max_corr:.4f} (target: < 0.5)")
 
+    def _prediction_panel_title(self, learner, y_true_current, y_hat, n_vars, var_idx, vname):
+        """
+        Title for the prediction panel, carrying batch skill AND the ceiling.
+
+        Without the ceiling the panel is easy to misread: an optimal forecast on partly
+        predictable data shrinks too (amplitude ratio ~ sqrt(R2)), so at SLP's ~0.31 the BEST
+        possible prediction is itself a washed-out copy of the truth and looks like failure.
+        Never raises — a diagnostic annotation must not be able to break training.
+        """
+        base = "Prediction (t)\n[history -> transition -> decode]"
+        try:
+            t = np.nan_to_num(np.asarray(y_true_current)).reshape(np.asarray(y_true_current).shape[0], n_vars, -1)
+            p = np.nan_to_num(np.asarray(y_hat)).reshape(np.asarray(y_hat).shape[0], n_vars, -1)
+            t, p = t[:, var_idx], p[:, var_idx]
+            sst = float(np.sum((t - t.mean()) ** 2))
+            r2 = 1.0 - float(np.sum((p - t) ** 2)) / sst if sst > 0 else float("nan")
+            amp = float(p.std() / t.std()) if t.std() > 0 else float("nan")
+            ref = None
+            if learner is not None:
+                ref = (self._oracle_one_step_ceiling(learner, int(getattr(learner, "tau", 1) or 1)) or {}).get(vname)
+            if ref is not None:
+                return base + (f"\nR$^2$ {r2:.2f} (best {ref['r2']:.2f})  amp {amp:.2f} (best {ref['amp_ratio']:.2f})")
+            return base + f"\nR$^2$ {r2:.2f}  amp {amp:.2f}"
+        except Exception as exc:  # pragma: no cover - annotation must never break plotting
+            logger.warning("[predictions] skill annotation failed: %s", exc)
+            return base
+
     def plot_compare_predictions_savar(
         self,
         x_past: np.ndarray,
@@ -513,8 +540,17 @@ class SavarPlotter(Plotter):
         iteration: int = 0,
         valid: str = False,
         plot_through_time: bool = True,
+        learner=None,
     ):
-        """Plot SAVAR predictions alongside reconstruction and ground truth on a latitude/longitude grid."""
+        """
+        Plot SAVAR predictions alongside reconstruction and ground truth on a lat/lon grid.
+
+        Pass ``learner`` to annotate the prediction panel with skill RELATIVE TO THE BEST
+        ACHIEVABLE forecast. Without it the panel is easy to misread: SLP in this benchmark
+        is only ~31% predictable one step ahead, so the OPTIMAL forecast has amplitude ratio
+        sqrt(0.31) ~ 0.56 and is itself a washed-out copy of the truth. Shown on its own that
+        looks like a broken model; shown next to the ceiling it is visibly at the limit.
+        """
 
         def _reshape(arr: np.ndarray, var_idx: int) -> np.ndarray:
             arr = np.asarray(arr)
@@ -563,11 +599,13 @@ class SavarPlotter(Plotter):
         for var_idx in range(n_vars):
             vname = var_names[var_idx]
 
+            pred_title = self._prediction_panel_title(learner, y_true_current, y_hat, n_vars, var_idx, vname)
+
             panels = [
                 ("Ground truth (t-1)\n[last history step]", _reshape(x_past, var_idx)),
                 ("Ground truth (t)\n[target]", _reshape(y_true_current, var_idx)),
                 ("Reconstruction (t)\n[encode -> decode]", _reshape(y_recons, var_idx)),
-                ("Prediction (t)\n[history -> transition -> decode]", _reshape(y_hat, var_idx)),
+                (pred_title, _reshape(y_hat, var_idx)),
             ]
             if y_true_next is not None:
                 panels.append(("Ground truth (t+1)\n[future step]", _reshape(y_true_next, var_idx)))
@@ -1347,7 +1385,11 @@ class SavarPlotter(Plotter):
             truth = field[tau:][cut:]
             pred = z_hat[:, sl] @ modes
             sse = float(np.sum((pred - truth) ** 2))
-            sst = float(np.sum((truth - truth.mean(axis=0)) ** 2))
+            # Global scalar mean, matching plot_prediction_skill's _r2 exactly. A per-pixel
+            # mean here made the ceiling and the model score use different SSTs; the two
+            # agree to 4 decimals on this data (0.3124 vs 0.3120), but a ceiling computed
+            # differently from the number compared against it is a trap waiting to fire.
+            sst = float(np.sum((truth - truth.mean()) ** 2))
             out[vname] = {
                 "r2": 1.0 - sse / sst if sst > 0 else float("nan"),
                 "amp_ratio": float(pred.std() / truth.std()) if truth.std() > 0 else float("nan"),
@@ -1767,6 +1809,91 @@ class SavarPlotter(Plotter):
         plt.savefig(path / fname, dpi=150)
         plt.close()
         logger.info(f"Saved decoder connectivity heatmap to {fname}")
+
+    def plot_precip_effective_patterns(self, learner, path, iteration: int = 0, plot_through_time: bool = True):
+        """
+        Compare the rainfall pattern the model ACTUALLY produces against the truth.
+
+        The head computes ``rain = z_slp @ L.T @ W_P``, so the quantity with physical
+        meaning is the composed map ``E = L.T @ W_P`` — rainfall per unit of each SLP mode.
+        Scoring ``L`` on its own was only fair while ``W_P`` was frozen to the true patterns,
+        because then L was the only place structure could live. With W_P learned the model
+        can split the same correct answer between the two however it likes, so a low L score
+        no longer means a bad model and a high one no longer means a good one. E is invariant
+        to that split.
+
+        Also reports whether the rainfall map is spatially FLAT — the known failure mode
+        here is collapsing to "the same rain everywhere", which scores deceptively well
+        because the constant already matches the true mean.
+        """
+        from scipy.optimize import linear_sum_assignment
+
+        path = Path(path)
+        inner = getattr(getattr(learner, "model", None), "module", getattr(learner, "model", None))
+        head = getattr(inner, "precip_head", None)
+        L_gt = getattr(getattr(learner, "datamodule", None), "gt_precip_link_coeffs", None)
+        w_p_gt = getattr(getattr(learner, "datamodule", None), "precip_w", None)
+        if head is None or L_gt is None or w_p_gt is None:
+            logger.info("[precip effective] head or GT artefacts missing — skipping")
+            return
+        lat, lon = int(learner.lat), int(learner.lon)
+
+        e_learned = head.L.detach().cpu().numpy().T @ head.w_p_flat.detach().cpu().numpy()  # (n_slp, spatial)
+        w_p_gt_flat = np.asarray(w_p_gt).reshape(np.asarray(w_p_gt).shape[0], -1)
+        e_gt = np.asarray(L_gt).T @ w_p_gt_flat  # (n_slp_gt, spatial)
+
+        # The model's SLP latents come out in an arbitrary order, so align on the climate
+        # decoder before comparing rows — otherwise correct patterns score as wrong.
+        modes_gt = getattr(getattr(learner, "datamodule", None), "savar_gt_modes", None)
+        n = min(e_learned.shape[0], e_gt.shape[0])
+        order = list(range(n))
+        if modes_gt is not None:
+            try:
+                # autoencoder.w is a ParameterList (one decoder per variable), not a tensor.
+                w_c = inner.autoencoder.w[0].detach().cpu().numpy()  # (spatial, n_climate)
+                g = np.asarray(modes_gt)[:n].reshape(n, -1)
+                g = g / (np.linalg.norm(g, axis=1, keepdims=True) + 1e-12)
+                i2 = w_c[:, :n] / (np.linalg.norm(w_c[:, :n], axis=0, keepdims=True) + 1e-12)
+                _, order = linear_sum_assignment(-np.abs(g @ i2))
+                order = list(order)
+            except Exception as exc:  # pragma: no cover - diagnostic must not break training
+                logger.warning("[precip effective] alignment failed, plotting unaligned: %s", exc)
+
+        corrs = []
+        for k in range(n):
+            a, b = e_learned[order[k]], e_gt[k]
+            ac, bc = a - a.mean(), b - b.mean()
+            d = float(np.linalg.norm(ac) * np.linalg.norm(bc))
+            corrs.append(float(np.dot(ac, bc) / d) if d > 0 else float("nan"))
+        # Flatness: how much of the map is structure rather than a constant offset.
+        flat = float(np.abs(e_learned).std() / (np.abs(e_learned).mean() + 1e-12))
+        logger.info(
+            "[precip effective] per-SLP-mode |corr| with GT: %s | mean %.3f | spatial-variation ratio %.3f%s",
+            np.round(np.abs(corrs), 3),
+            float(np.nanmean(np.abs(corrs))),
+            flat,
+            "  <-- FLAT, the constant-rainfall trap" if flat < 0.2 else "",
+        )
+
+        fig, axs = plt.subplots(2, n, figsize=(3.4 * n, 7.0), layout="constrained", squeeze=False)
+        for k in range(n):
+            for row, (grid, lbl) in enumerate(((e_gt[k], "ground truth"), (e_learned[order[k]], "learned"))):
+                g2 = grid.reshape(lat, lon)
+                m = float(np.abs(g2).max()) or 1.0
+                im = axs[row][k].imshow(g2, cmap="BrBG", vmin=-m, vmax=m, aspect="equal")
+                axs[row][k].set_title(
+                    f"SLP mode {k} — {lbl}" + (f"\n|corr| {abs(corrs[k]):.2f}" if row else ""), fontsize=10
+                )
+                fig.colorbar(im, ax=axs[row][k], shrink=0.8)
+        fig.suptitle(
+            "Rainfall produced per SLP mode (L @ W_P composed) — learned vs truth"
+            + (f", iteration {iteration}" if plot_through_time else ""),
+            fontsize=14,
+        )
+        fname = f"precip_effective_patterns_{iteration}.png" if plot_through_time else "precip_effective_patterns.png"
+        fig.savefig(path / fname, format="png", bbox_inches="tight")
+        plt.close(fig)
+        logger.info("Saved precip effective-pattern comparison to %s", fname)
 
     def plot_precip_L_matrices(self, L_learned, L_gt, path, thresh: float = 0.05, trainer=None):
         """

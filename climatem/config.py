@@ -196,6 +196,10 @@ class modelParams:
         n_temp_latents: int = 0,
         dual_channel_encoder: bool = False,  # auto-enabled downstream when n_temp_latents > 0
         init_heads_from_gt: bool = False,  # DEBUG ONLY: initialise learnable W_k / W_T from GT artefacts. Leaks GT into the model — keep False for benchmark runs; failures are findings.
+        # Learn the precipitation spatial patterns W_P instead of freezing them to the GT
+        # file. Freezing handed the model the true rainfall patterns, so precip results were
+        # given rather than earned. False restores the old frozen-GT behaviour as an ablation.
+        learn_precip_w: bool = True,
     ):
         self.instantaneous = instantaneous
         self.no_w_constraint = no_w_constraint
@@ -231,6 +235,7 @@ class modelParams:
         # encodes Temp as variable 2 (d=2) and disables TempHead.
         self.dual_channel_encoder = dual_channel_encoder
         self.init_heads_from_gt = init_heads_from_gt
+        self.learn_precip_w = learn_precip_w
 
 
 class optimParams:
