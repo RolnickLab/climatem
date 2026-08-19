@@ -553,6 +553,18 @@ class TrainingLatent:
 
         torch.save(self.model.state_dict(), self.save_path / "model_thresholded.pth")
 
+        # Save the constraint trajectories. Without these, answering "did the sparsity
+        # constraint converge, and when?" required pixel-extracting penalties_*.png —
+        # the per-step lists live only in memory and result_metrics.json records a single
+        # final value, which can even read worse than the value at convergence because the
+        # ALM freezes permanently once converged.
+        try:
+            np.save(self.save_path / "valid_sparsity_cons_list.npy", np.asarray(self.valid_sparsity_cons_list))
+            np.save(self.save_path / "valid_ortho_cons_list.npy", np.asarray(self.valid_ortho_cons_list))
+            np.save(self.save_path / "mu_sparsity_list.npy", np.asarray(self.mu_sparsity_list))
+        except Exception as exc:
+            logger.warning("[trajectories] could not save constraint history: %s", exc)
+
         # final plotting and printing
         self.plotter.plot_sparsity(self, save=True)
 

@@ -2125,11 +2125,18 @@ class SavarPlotter(Plotter):
                 y_target = y_b[:, 0]
                 _z, q_mu_y, _q_std = inner.encode(x_b, y_target, y_co2=y_co2_b, y_aerosol=y_aer_b)
                 z_w_target = q_mu_y[:, :n_climate]  # q_mu_y is flat (b, n_total); var 0 (SLP) starts at offset 0
-                # PrecipHead returns 4-tuple since v2: (z_p, pr_pred_or_mu, k_or_none, loss_or_none).
-                # In legacy Gaussian mode k and loss are None and pr_pred_or_mu is the raw
-                # prediction; in v2 Gamma mode pr_pred_or_mu is mu = softplus(...) so we plot
-                # that directly (both are the SLP-driven "mean" the caller wants to eyeball).
-                _z_p, pr_pred, _k, _loss = inner.precip_head(z_w_target)
+                # PrecipHead returns (z_p, pr_pred_or_mu, k_or_none, loss_or_none). The v2
+                # Gamma branch is only taken when z_t IS PASSED — calling it without z_t fell
+                # through to the legacy branch and returned the raw PRE-softplus logits, not
+                # the predicted mean, so the panels could show negative rainfall and the
+                # comment here claimed otherwise. Pass the Temp latents so mu = softplus(...)
+                # is what gets plotted.
+                z_t_target = None
+                _n_temp = getattr(inner, "n_climate_per_var", [None, 0])[1] if inner.d > 1 else 0
+                if _n_temp:
+                    _o1 = inner.offsets[1]
+                    z_t_target = q_mu_y[:, _o1 : _o1 + _n_temp]
+                _z_p, pr_pred, _k, _loss = inner.precip_head(z_w_target, z_t=z_t_target)
                 pr_pred_2d = pr_pred.cpu().numpy().reshape(-1, lat, lon)
                 gt_pr_2d = gt_pr_b.cpu().numpy().reshape(-1, lat, lon)
 
