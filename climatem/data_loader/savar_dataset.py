@@ -188,7 +188,14 @@ class SavarDataset(torch.utils.data.Dataset):
                 if _active:
                     self.savar_name = f"{self.savar_name}{_suffix}"
         if enable_slow_dynamics:
-            self.savar_name = f"{self.savar_name}_slow{slow_drift_correlation_time}"
+            # Amplitude MUST be in the key too. It sets how much variance is slow, i.e. how
+            # much long-horizon signal exists at all, so two amplitudes are different
+            # datasets — keying only the correlation time meant an amplitude sweep silently
+            # reused the first one's data and every run looked identical.
+            self.savar_name = (
+                f"{self.savar_name}_slow{slow_drift_correlation_time}"
+                f"a{slow_drift_amplitude}v{slow_variance_amplitude}"
+            )
 
         # The cache key grows by one suffix per generation parameter, and every path
         # component is capped at 255 bytes by the filesystem — the accumulated key

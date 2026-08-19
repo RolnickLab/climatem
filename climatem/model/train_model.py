@@ -578,6 +578,23 @@ class TrainingLatent:
                     valid=True,
                     plot_through_time=self.plot_params.plot_through_time,
                 )
+                # The prediction MAPS have the same gap: the loop increments the counter at
+                # the end of the body, so with plot_freq=5000 and max_iteration=20000 the
+                # last multiple it ever sees is 15000. Iteration 20000 exists only here.
+                self.plotter.plot_compare_predictions_savar(
+                    x_past=x_original[:, -1, :, :].cpu().detach().numpy(),
+                    y_true=y_original.cpu().detach().numpy(),
+                    y_recons=y_original_recons.cpu().detach().numpy(),
+                    y_hat=y_original_pred.cpu().detach().numpy(),
+                    sample=self.plot_sample_index(),
+                    lat=self.lat,
+                    lon=self.lon,
+                    path=self.plots_path,
+                    iteration=self.iteration,
+                    valid=True,
+                    plot_through_time=self.plot_params.plot_through_time,
+                    learner=self,
+                )
             except Exception as exc:
                 logger.warning("[pred skill @ final] failed: %s", exc, exc_info=True)
 
@@ -1056,43 +1073,16 @@ class TrainingLatent:
             # if the shape of the data is icosahedral, we can plot like this:
             if self.iteration % self.plot_params.plot_freq == 0:
                 if self.plot_params.savar:
-                    # Use SAVAR-specific plotting for synthetic data
+                    # ONE prediction figure per split, on the SAME sample index as the valid
+                    # pass, so train and valid are directly comparable. Previously this fired
+                    # three times per split with a different random sample each time — 18 SLP
+                    # and 18 Temp files per run, which buried the informative plots.
                     self.plotter.plot_compare_predictions_savar(
                         x_past=x_original[:, -1, :, :].cpu().detach().numpy(),
                         y_true=y_original.cpu().detach().numpy(),
                         y_recons=y_original_recons.cpu().detach().numpy(),
                         y_hat=y_original_pred.cpu().detach().numpy(),
-                        sample=np.random.randint(0, self.batch_size),
-                        lat=self.lat,
-                        lon=self.lon,
-                        path=self.plots_path,
-                        iteration=self.iteration,
-                        valid=False,
-                        plot_through_time=self.plot_params.plot_through_time,
-                        learner=self,
-                    )
-
-                    self.plotter.plot_compare_predictions_savar(
-                        x_past=x_original[:, -1, :, :].cpu().detach().numpy(),
-                        y_true=y_original.cpu().detach().numpy(),
-                        y_recons=y_original_recons.cpu().detach().numpy(),
-                        y_hat=y_original_pred.cpu().detach().numpy(),
-                        sample=np.random.randint(0, self.batch_size),
-                        lat=self.lat,
-                        lon=self.lon,
-                        path=self.plots_path,
-                        iteration=self.iteration,
-                        valid=False,
-                        plot_through_time=self.plot_params.plot_through_time,
-                        learner=self,
-                    )
-
-                    self.plotter.plot_compare_predictions_savar(
-                        x_past=x_original[:, -1, :, :].cpu().detach().numpy(),
-                        y_true=y_original.cpu().detach().numpy(),
-                        y_recons=y_original_recons.cpu().detach().numpy(),
-                        y_hat=y_original_pred.cpu().detach().numpy(),
-                        sample=np.random.randint(0, self.batch_size),
+                        sample=self.plot_sample_index(),
                         lat=self.lat,
                         lon=self.lon,
                         path=self.plots_path,
@@ -1494,43 +1484,13 @@ class TrainingLatent:
             # self.plotter.plot_compare_predictions_icosahedral(self, lots of arguments! save=True)
             if self.iteration % self.plot_params.plot_freq == 0:
                 if self.plot_params.savar:
-                    # Use SAVAR-specific plotting for synthetic data
+                    # ONE figure, same sample index as the train pass (see plot_sample_index).
                     self.plotter.plot_compare_predictions_savar(
                         x_past=x_original[:, -1, :, :].cpu().detach().numpy(),
                         y_true=y_original.cpu().detach().numpy(),
                         y_recons=y_original_recons.cpu().detach().numpy(),
                         y_hat=y_original_pred.cpu().detach().numpy(),
-                        sample=np.random.randint(0, self.batch_size),
-                        lat=self.lat,
-                        lon=self.lon,
-                        path=self.plots_path,
-                        iteration=self.iteration,
-                        valid=True,
-                        plot_through_time=self.plot_params.plot_through_time,
-                        learner=self,
-                    )
-
-                    self.plotter.plot_compare_predictions_savar(
-                        x_past=x_original[:, -1, :, :].cpu().detach().numpy(),
-                        y_true=y_original.cpu().detach().numpy(),
-                        y_recons=y_original_recons.cpu().detach().numpy(),
-                        y_hat=y_original_pred.cpu().detach().numpy(),
-                        sample=np.random.randint(0, self.batch_size),
-                        lat=self.lat,
-                        lon=self.lon,
-                        path=self.plots_path,
-                        iteration=self.iteration,
-                        valid=True,
-                        plot_through_time=self.plot_params.plot_through_time,
-                        learner=self,
-                    )
-
-                    self.plotter.plot_compare_predictions_savar(
-                        x_past=x_original[:, -1, :, :].cpu().detach().numpy(),
-                        y_true=y_original.cpu().detach().numpy(),
-                        y_recons=y_original_recons.cpu().detach().numpy(),
-                        y_hat=y_original_pred.cpu().detach().numpy(),
-                        sample=np.random.randint(0, self.batch_size),
+                        sample=self.plot_sample_index(),
                         lat=self.lat,
                         lon=self.lon,
                         path=self.plots_path,
@@ -1630,6 +1590,16 @@ class TrainingLatent:
         else:
             return False
 
+    def plot_sample_index(self) -> int:
+        """
+        Which batch element the prediction figures show.
+
+        Derived from the iteration alone, so the train pass and the valid pass pick the SAME index and their figures can
+        be read side by side. Drawing it from the global RNG made them different samples, and also consumed random
+        numbers during training.
+        """
+        return int(np.random.RandomState(self.iteration).randint(0, max(int(self.batch_size), 1)))
+
     def threshold(self):
         """
         Consider that the graph has been found.
@@ -1697,7 +1667,13 @@ class TrainingLatent:
 
         # Plot a representative element of each logvar. encoder/transition logvars are
         # now per-variable ParameterLists, so index [variable 0][latent 0].
-        self.logvar_decoder_tt.append(self.model.autoencoder.logvar_decoder[0].item())
+        # MEAN over the whole vector, not element [0]. logvar_decoder is per-GRID-CELL
+        # (d_x,), and tracing one arbitrary cell made the curve look frozen for long
+        # stretches whenever that cell happened to sit on a mode the model had not yet
+        # claimed — which is exactly what "the decoder logvar never moves" was.
+        _lv = self.model.autoencoder.logvar_decoder
+        _lv = torch.stack([p.detach().mean() for p in _lv]) if isinstance(_lv, torch.nn.ParameterList) else _lv
+        self.logvar_decoder_tt.append(float(_lv.detach().mean()))
         self.logvar_encoder_tt.append(self.model.autoencoder.logvar_encoder[0][0].item())
         self.logvar_transition_tt.append(self.model.transition_model.logvar[0][0].item())
 

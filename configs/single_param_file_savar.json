@@ -69,7 +69,7 @@
             20000
         ],
         "lr_scheduler_gamma": 1,
-        "max_iteration": 20000,
+        "max_iteration": 30000,
         "patience": 5000,
         "patience_post_thresh": 50,
         "valid_freq": 5
@@ -101,13 +101,14 @@
         "forcing_arch": "transitioned",
         "n_precip_latents": 4,
         "n_temp_latents": 4,
-        "dual_channel_encoder": true
+        "dual_channel_encoder": true,
+        "per_variable_decoder_logvar": true
     },
     "optim_params": {
         "optimizer": "rmsprop",
         "use_sparsity_constraint": true,
         "binarize_transition": true,
-        "crps_coeff": 1,
+        "crps_coeff": 10,
         "spectral_coeff": 0,
         "temporal_spectral_coeff": 0,
         "coeff_kl": 1,
@@ -205,8 +206,8 @@
         "gamma_k_min": 0.5,
         "gamma_shape_kernel_scale": 5.0,
         "enable_slow_dynamics": false,
-        "slow_drift_correlation_time": 2000,
-        "slow_drift_amplitude": 0.15,
+        "slow_drift_correlation_time": 200,
+        "slow_drift_amplitude": 0.5,
         "slow_variance_amplitude": 0.3,
         "temp_slp_lag": 1,
         "temp_mode_offset_frac": 0.5

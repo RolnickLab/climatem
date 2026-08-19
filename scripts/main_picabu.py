@@ -288,6 +288,7 @@ def main(experiment_params, data_params, train_params, model_params, optim_param
             # values are then never read, so no ground truth reaches the model.
             precip_w_init=getattr(datamodule, "precip_w", None),
             learn_precip_w=getattr(model_params, "learn_precip_w", True),
+            per_variable_decoder_logvar=getattr(model_params, "per_variable_decoder_logvar", False),
             # v2: Temp head + Gamma-shape channel. Values default to None/0 in the
             # model constructor, so old configs behave identically.
             n_temp_latents=getattr(model_params, "n_temp_latents", 0),
@@ -356,8 +357,14 @@ def main(experiment_params, data_params, train_params, model_params, optim_param
     hp["train_params"] = train_params.__dict__
     hp["model_params"] = model_params.__dict__
     hp["optim_params"] = optim_params.__dict__
+    # savar_params was missing, so a finished run recorded nothing about WHICH dataset it
+    # trained on — overlap, difficulty, noise, temp settings. Working that out afterwards
+    # meant matching the learned decoder against candidate ground-truth files, and a run
+    # launched without an intended --hp override looked identical to one launched with it.
+    hp["savar_params"] = savar_params.__dict__
+    hp["plot_params"] = plot_params.__dict__
     with open(exp_path / "params.json", "w") as file:
-        json.dump(hp, file, indent=4)
+        json.dump(hp, file, indent=4, default=str)
 
     # # load the best metrics
     # with open(os.path.join(hp.data_path, "best_metrics.json"), 'r') as f:

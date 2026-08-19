@@ -1598,6 +1598,9 @@ class SavarPlotter(Plotter):
                 if k < n_slp and j < n_slp and 1 <= lag <= tau:
                     gt[lag - 1, k, j] = coef
 
+        # GT mode -> learned latent index. Identity until the Hungarian match below succeeds.
+        latent_perm = np.arange(n_slp)
+
         # The model's OWN latents, straight through its encoder
         try:
             enc = inner.autoencoder.get_w_encoder().detach().cpu().numpy()[0]  # (d_z, d_x)
@@ -1614,6 +1617,11 @@ class SavarPlotter(Plotter):
                     corr[a, b] = np.corrcoef(z_gt[a], z[b])[0, 1]
             rows_, cols_ = linear_sum_assignment(-np.abs(corr))
             z = z[cols_] * np.sign(corr[rows_, cols_])[:, None]
+            # This permutation is NOT only for the OLS panel: the learned adjacency is
+            # indexed by the model's own latent order too, so it must be applied there
+            # as well (see the adj lookup below).
+            latent_perm = np.empty(n_slp, dtype=int)
+            latent_perm[rows_] = cols_
             logger.info("[edge audit] latent alignment |corr| min=%.2f", np.abs(corr[rows_, cols_]).min())
         except Exception as exc:  # pragma: no cover - diagnostic must never break training
             logger.warning("[edge audit] could not build learned latents: %s", exc)
@@ -1641,9 +1649,15 @@ class SavarPlotter(Plotter):
                     # OLDEST-FIRST, so lag L lives at index tau - L. Mixing the two
                     # conventions silently compares different lags.
                     adj_idx = tau - (lag + 1)
+                    # (k, j) are GROUND-TRUTH mode ids. `adj` is indexed by the model's own
+                    # arbitrary latent order, so it must be read through latent_perm. Reading
+                    # adj[.., k, j] raw compares mismatched pairs and undercounts badly: on the
+                    # 30k-iteration med_hard run it reported 4/12 while the very same figure's
+                    # bar chart (a permutation-invariant block count) showed 9. The alignment
+                    # above was already computed but was only being applied to the OLS latents.
                     coefs.append(abs(gt[lag, k, j]))
                     ols_ok.append(abs(est[lag, k, j]) / max(se, 1e-12) > 4.0)
-                    model_ok.append(abs(adj[adj_idx, k, j]) > 0.5)
+                    model_ok.append(abs(adj[adj_idx, latent_perm[k], latent_perm[j]]) > 0.5)
         if not coefs:
             logger.info("[edge audit] no GT SLP edges found; skipping.")
             return
@@ -1926,7 +1940,12 @@ class SavarPlotter(Plotter):
             ae = inner.autoencoder
             lat = trainer.lat
             lon = trainer.lon
-            climate_w = ae.w.detach().cpu().numpy()[0, :, :n_climate_inf]
+            # autoencoder.w is a ParameterList (one decoder per variable), not a stacked
+            # tensor — `ae.w.detach()` raises AttributeError. The caller wraps this in a
+            # try/except that only logs a warning, so every real run has silently produced
+            # NO precip plots since w became a ParameterList; standalone calls with
+            # trainer=None skipped this branch and looked fine, which hid it.
+            climate_w = ae.w[0].detach().cpu().numpy()[:, :n_climate_inf]
             modes_inf = climate_w.T.reshape(n_climate_inf, lat, lon)
 
             gt_flat = modes_gt[:n_gt].reshape(n_gt, -1)

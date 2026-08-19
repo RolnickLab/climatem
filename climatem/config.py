@@ -200,6 +200,13 @@ class modelParams:
         # file. Freezing handed the model the true rainfall patterns, so precip results were
         # given rather than earned. False restores the old frozen-GT behaviour as an ablation.
         learn_precip_w: bool = True,
+        # CRITICAL INFRASTRUCTURE. Give each variable its own decoder log-variance. One
+        # shared value settles at whichever variable has the larger residual and is then
+        # badly wrong for the other (measured dual-channel SAVAR: 223x too large for SLP,
+        # making its CRPS 2.1x worse). This corrupts the CRPS term and the particle-filter
+        # weights while leaving every mean-based score looking fine. False = old shared
+        # tensor and old state_dict layout, so existing checkpoints still load.
+        per_variable_decoder_logvar: bool = False,
     ):
         self.instantaneous = instantaneous
         self.no_w_constraint = no_w_constraint
@@ -236,6 +243,7 @@ class modelParams:
         self.dual_channel_encoder = dual_channel_encoder
         self.init_heads_from_gt = init_heads_from_gt
         self.learn_precip_w = learn_precip_w
+        self.per_variable_decoder_logvar = per_variable_decoder_logvar
 
 
 class optimParams:

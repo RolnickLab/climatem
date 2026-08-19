@@ -504,6 +504,9 @@ class LatentTSDCD(nn.Module):
         precip_w_init: "np.ndarray | None" = None,
         # False restores the old frozen-GT W_P, kept as an explicit ablation.
         learn_precip_w: bool = True,
+        # Give each variable its own decoder log-variance. Default False = one shared
+        # tensor = existing behaviour and existing state_dict layout.
+        per_variable_decoder_logvar: bool = False,
         # v2: optional TempHead + Gamma-shape channel in PrecipHead. All three default
         # to disabled — old configs behave identically.
         n_temp_latents: int = 0,
@@ -778,6 +781,15 @@ class LatentTSDCD(nn.Module):
         d_y_co2_spatial = self.d_y_co2 if self.use_forced_latents else 0
         d_y_aerosol_spatial = self.d_y_aerosol if self.use_forced_latents else 0
 
+        if self.nonlinear_mixing and per_variable_decoder_logvar:
+            # Fail loudly rather than silently ignoring the flag: the non-linear
+            # autoencoders still keep one shared decoder log-variance, so opting in here
+            # would look like it worked while changing nothing.
+            raise NotImplementedError(
+                "per_variable_decoder_logvar is only implemented for LinearAutoEncoder "
+                "(nonlinear_mixing=False). Set one of them off."
+            )
+
         if self.nonlinear_mixing:
             logger.info("NON-LINEAR MIXING")
             # NOTE:(seb) using the noloop version of non-linear here to make it much faster.
@@ -816,6 +828,7 @@ class LatentTSDCD(nn.Module):
                 d_y_aerosol_spatial=d_y_aerosol_spatial,
                 nonneg_decoder=nonneg_decoder,
                 d_z_per_var=self.d_z_per_var,
+                per_variable_decoder_logvar=per_variable_decoder_logvar,
             )
 
         # if debug_gt_w:
@@ -1530,6 +1543,7 @@ class LinearAutoEncoder(nn.Module):
         d_y_aerosol_spatial=None,
         nonneg_decoder=False,
         d_z_per_var=None,
+        per_variable_decoder_logvar=False,
     ):
         super().__init__()
         self.d_y_co2 = d_y_co2
@@ -1587,7 +1601,17 @@ class LinearAutoEncoder(nn.Module):
         # Encoder log-variance is now per-variable (each variable owns its own latent
         # noise). For d=1 this is a single (d_z,) vector, identical to before.
         self.logvar_encoder = nn.ParameterList([nn.Parameter(torch.ones(c) * -1) for c in self.d_z_per_var])
-        self.logvar_decoder = nn.Parameter(torch.ones(d_x) * -1)
+        # Decoder log-variance. PER-VARIABLE when opted in, mirroring logvar_encoder above.
+        # CRITICAL INFRASTRUCTURE — see the note in decode(). One value shared across
+        # variables is quietly wrong whenever they have different residual scales, which is
+        # the normal case for dual-channel SAVAR (SLP 4.4e-4 vs Temp 1.1e-1, a factor of 253).
+        # Default False keeps the single (d_x,) tensor and the old state_dict layout, so
+        # existing checkpoints and every non-SAVAR pipeline are untouched.
+        self.per_variable_decoder_logvar = bool(per_variable_decoder_logvar)
+        if self.per_variable_decoder_logvar:
+            self.logvar_decoder = nn.ParameterList([nn.Parameter(torch.ones(d_x) * -1) for _ in range(d)])
+        else:
+            self.logvar_decoder = nn.Parameter(torch.ones(d_x) * -1)
 
         if use_forced_latents:
             # CO2 forcing encoder: linear projection (uses real spatial dim, not MLP conditioning dim)
@@ -1711,6 +1735,14 @@ class LinearAutoEncoder(nn.Module):
         if self.use_forced_latents and z.shape[-1] < w.shape[-1]:
             w = w[:, : z.shape[-1]]
         mu = torch.matmul(z, w.T)
+        # CRITICAL INFRASTRUCTURE: this variance is what the CRPS term and the particle
+        # filter both weight by, so a wrong value corrupts every probabilistic result while
+        # leaving mean-based scores (R2, reconstruction) looking perfectly healthy — which is
+        # exactly why it went unnoticed. Measured on the dual-channel run: a single shared
+        # value settles at Temp's optimum and is then 223x too large for SLP, making SLP's
+        # CRPS 2.1x worse than it should be.
+        if self.per_variable_decoder_logvar:
+            return mu, self.logvar_decoder[i]
         return mu, self.logvar_decoder
 
     def forward(self, x, i, encode: bool = False, forcing_co2=None, forcing_aerosol=None):
