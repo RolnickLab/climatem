@@ -152,6 +152,7 @@ def main(
             icosahedral_coordinates_path=data_params.icosahedral_coordinates_path,
             global_lag = data_params.global_lag, # New: global lag
             global_memory_years=getattr(data_params, "global_memory_years", None),  # thesis opt-in: memory channels
+            global_forcing_log=getattr(data_params, "global_forcing_log", None),  # thesis opt-in: log of co2mass etc.
         )
         savar_data_args=dict(            
             # Below SAVAR data arguments

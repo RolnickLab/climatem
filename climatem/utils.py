@@ -213,6 +213,13 @@ def parse_args():
         help="rollout_bf.py only: comma-separated scenarios to roll out (default: the script's own list)",
     )
     parser.add_argument(
+        "--freeze-spatial-forcings",
+        action="store_true",
+        default=False,
+        help="rollout_bf.py only: hold the spatial forcing maps (BC, SO2) at their first-year values, by calendar "
+        "month, for the whole rollout (output folder gets the suffix _frozenaer)",
+    )
+    parser.add_argument(
         "--config-path",
         type=str,
         default="configs/param_file.json",

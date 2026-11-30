@@ -1226,11 +1226,14 @@ class MultiScaleMultiscenarioDataset(ClimateDataset):
         x4_model: str = "NorESM2-MM",
         x4_data_dir: Optional[str] = None,
         global_memory_years: Optional[List[float]] = None,  # thesis opt-in: memory channels (exponential_memory)
+        global_forcing_log: Optional[List[str]] = None,  # thesis opt-in: global forcings fed as log (e.g. co2mass)
         *args,
         **kwargs,
     ):
         # thesis (opt-in): timescales of the exponential forcing memory appended to every global-forcing window.
         self.global_memory_years = list(global_memory_years) if global_memory_years else []
+        # thesis (opt-in): natural log of these global forcings before normalisation (statistics file gets a suffix).
+        self.global_forcing_log = list(global_forcing_log) if global_forcing_log else []
         # SSP scenarios only. Historical is loaded separately and used as
         # training data / prefix for long global-forcing histories.
         scenarios = [s for s in scenarios if s != "historical"]
@@ -1506,6 +1509,12 @@ class MultiScaleMultiscenarioDataset(ClimateDataset):
         # skip the seasonality removal for forcing data. We want to preserve the seasonality of forcings
         if self.mode in ["train", "train+val"]:
             spatial_forcing_data_hist = raw_spatial_forcing_data_hist
+        if self.global_forcing_log:
+            # thesis (opt-in): log of the named global forcings, applied to the raw values before the statistics are
+            # computed (train) or loaded (test), so training and rollout see the same transform.
+            raw_global_forcing_data_ssp, raw_global_forcing_data_hist = self._log_global_forcings(
+                raw_global_forcing_data_ssp, raw_global_forcing_data_hist
+            )
         global_forcing_data_hist = raw_global_forcing_data_hist
         global_forcing_data_ssp = raw_global_forcing_data_ssp
         spatial_forcing_data_ssp = raw_spatial_forcing_data_ssp
@@ -1516,6 +1525,9 @@ class MultiScaleMultiscenarioDataset(ClimateDataset):
             file="statistics",
             kwargs=self.fname_kwargs_hist,
         )
+        if self.global_forcing_log:
+            stats_fname = stats_fname.replace("_statistics", f"_log{''.join(self.global_forcing_log)}_statistics")
+            print(f"LOG global forcings {self.global_forcing_log}; statistics file {stats_fname}")
 
         if self.global_normalization:
             # ----------------------------------------
@@ -1987,6 +1999,23 @@ class MultiScaleMultiscenarioDataset(ClimateDataset):
             return np.empty((0, window_length, *data.shape[2:]), dtype=data.dtype)
 
         return np.stack(windows).astype("float32")
+
+    def _log_global_forcings(self, data_ssp, data_hist):
+        """Thesis (opt-in): natural log of the global forcings named in ``global_forcing_log`` (variable axis 2)."""
+        idx = []
+        for name in self.global_forcing_log:
+            if name not in self.global_forcing_variables:
+                raise ValueError(f"global_forcing_log: {name!r} not a global forcing {self.global_forcing_variables}")
+            idx.append(self.global_forcing_variables.index(name))
+        out = []
+        for d in (data_ssp, data_hist):
+            d = np.array(d, dtype="float64", copy=True)
+            sl = d[:, :, idx]
+            if np.nanmin(sl) <= 0:
+                raise ValueError(f"global_forcing_log: non-positive values in {self.global_forcing_log}")
+            d[:, :, idx] = np.log(sl)
+            out.append(d.astype("float32"))
+        return out[0], out[1]
 
     def _global_with_memory(self, scenario_global, full_prefix, global_lookback):
         """

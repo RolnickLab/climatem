@@ -871,6 +871,7 @@ class CausalClimateDataMultiScaleScenarioModule(ClimateDataModule):
             x4_data_dir=getattr(self.hparams, "x4_data_dir", None),
             global_lag=self.hparams.global_lag,
             global_memory_years=getattr(self.hparams, "global_memory_years", None),  # thesis opt-in
+            global_forcing_log=getattr(self.hparams, "global_forcing_log", None),  # thesis opt-in
         )
 
     def _get_multiscale_causal_data(self, dataset, data, global_data, mode, domain_names, ratio_train=None):

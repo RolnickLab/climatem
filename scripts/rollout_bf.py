@@ -208,7 +208,7 @@ def main(
     test_scenarios,
     rollout_steps,
     selection,
-    
+    freeze_spatial_forcings=False,  # thesis opt-in: BC/SO2 maps held at first-year values (by calendar month)
 ):
     """
     :param hp: object containing hyperparameter values
@@ -267,6 +267,7 @@ def main(
             icosahedral_coordinates_path=data_params.icosahedral_coordinates_path,
             global_lag= data_params.global_lag,
             global_memory_years=getattr(data_params, "global_memory_years", None),  # thesis opt-in
+            global_forcing_log=getattr(data_params, "global_forcing_log", None),  # thesis opt-in: log of co2mass etc.
         )
         savar_args=dict(            
             time_len=savar_params.time_len,
@@ -319,6 +320,8 @@ def main(
     d = len(data_params.out_var_ids)
     print(f"Using {d} variables")
     ssp = common_args["test_scenarios"][0]
+    if freeze_spatial_forcings:
+        ssp = f"{ssp}_frozenaer"  # naming only: output folder and gt npz; the loader still reads the real scenario
 
     if model_params.instantaneous:
         print("Using instantaneous connections")
@@ -590,6 +593,14 @@ def main(
     gt_y = get_all_y_ssp(datamodule, accelerator)
 
     all_y, all_co2, all_aerosols, all_ch4, all_so2 = gt_y
+    if freeze_spatial_forcings:
+        # thesis (opt-in): aerosol-freeze test — every step t gets the spatial forcing window of step t mod 12 of the
+        # first year, so the seasonal cycle stays and the trend is removed. Global forcings untouched.
+        idx = torch.arange(all_aerosols.shape[0]) % 12
+        all_aerosols = all_aerosols[idx]
+        all_so2 = all_so2[idx]
+        gt_y = (all_y, all_co2, all_aerosols, all_ch4, all_so2)
+        print(f"FROZEN spatial forcings: BC/SO2 windows repeat the first 12 steps for {all_aerosols.shape[0]} steps")
 
     np.savez(
         save_path / f"gt_all_y_{ssp}.npz",
@@ -1369,7 +1380,8 @@ def load_rollouts_single(traj_path, ssp, selection):
 
     colors = ['tab:blue', 'tab:orange', 'tab:red', 'tab:green'] 
     ssps = ["ssp126", "ssp245", "ssp370", "abrupt-4xCO2"] 
-    color = colors[ssps.index(ssp)]
+    base = ssp.split("_")[0]  # thesis: tolerate the _frozenaer label
+    color = colors[ssps.index(base)] if base in ssps else "tab:green"
     num_vars = len(variables)
     
     # ---------------- load GT ----------------
@@ -1739,6 +1751,11 @@ if __name__ == "__main__":
     for test_scenarios in total_scenarios:
         result_path = f"bs_{rollout_params.batch_size}_np_{rollout_params.num_particles}_npp_{rollout_params.num_particles_per_particle}_t_{rollout_steps}_sc_{selection}_temp_{rollout_params.tempering}_iter{iter_id}"
         # check_corr_co2_aerosol(Path(f"{scratch_path}/results/{args.exp_id}/rollouts/{result_path}"),ssps = ["ssp370"])
-        final_picontrol_particles = main(experiment_params, data_params, train_params, model_params, optim_params, plot_params, savar_params, rollout_params, exp_id, iter_id, test_scenarios,rollout_steps, selection)
-        load_rollouts_single(Path(f"{scratch_path}/results/{args.exp_id}/rollouts/{result_path}"),ssp =test_scenarios[0], selection=selection)
+        freeze = bool(getattr(args, "freeze_spatial_forcings", False))  # thesis opt-in
+        final_picontrol_particles = main(experiment_params, data_params, train_params, model_params, optim_params,
+                                         plot_params, savar_params, rollout_params, exp_id, iter_id, test_scenarios,
+                                         rollout_steps, selection, freeze_spatial_forcings=freeze)
+        label = test_scenarios[0] + ("_frozenaer" if freeze else "")
+        traj = Path(f"{scratch_path}/results/{args.exp_id}/rollouts/{result_path}")
+        load_rollouts_single(traj, ssp=label, selection=selection)
     # load_rollouts_all(Path(f"{scratch_path}/results/{args.exp_id}/rollouts/{result_path}"),ssps =total_scenarios, selection=selection)
