@@ -1,0 +1,10 @@
+set,seed,effect_1929_48,effect_1970_89,effect_1995_2014,level_with_1850_maps_1995_2014
+without the new runs,1,-0.194,-0.426,-0.405,-0.018
+without the new runs,3,-0.101,-0.410,-0.222,-0.029
+without the new runs,4,-0.024,-0.351,-0.117,-0.071
+with both new runs,1,-0.207,-0.586,-0.538,-0.042
+with both new runs,3,-0.189,-0.454,-0.433,-0.070
+with both new runs,4,-0.232,-0.417,-0.347,0.022
+with the greenhouse-gas-only run,1,-0.125,-0.325,-0.252,-0.012
+with the greenhouse-gas-only run,3,-0.262,-0.512,-0.451,-0.021
+with the greenhouse-gas-only run,4,-0.178,-0.414,-0.307,-0.008

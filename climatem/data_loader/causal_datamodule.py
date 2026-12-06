@@ -45,7 +45,9 @@ class MultiScaleCausalDataset(torch.utils.data.Dataset):
         sample_global_response=True,
         global_response_mode="sample",
         n_global_memory=0,  # thesis opt-in: memory channels per variable appended to the global forcing (0 = none)
+        spatial_forcing_zero=False,  # thesis opt-in: return zeros instead of the spatial forcing maps
     ):
+        self.spatial_forcing_zero = bool(spatial_forcing_zero)
         # thesis (opt-in): the stored window holds n_vars * (1 + n_global_memory) channels; the memory channels are
         # returned at the current month only, after the response-interval values (see __getitem__).
         self.n_global_memory = int(n_global_memory)
@@ -175,11 +177,16 @@ class MultiScaleCausalDataset(torch.utils.data.Dataset):
                 else:
                     global_forcings = np.concatenate([global_forcings, np.asarray(memory)], axis=0)
 
+            spatial = self.spatial_forcings[index]
+            if self.spatial_forcing_zero:
+                # thesis (opt-in): the model keeps its aerosol inputs but they carry no information (0 = the
+                # historical mean after normalisation)
+                spatial = torch.zeros_like(spatial) if torch.is_tensor(spatial) else np.zeros_like(spatial)
             result = {
                 "x": self.x[index],
                 "y": self.y[index],
                 "global_forcings": global_forcings,
-                "spatial_forcings": self.spatial_forcings[index],
+                "spatial_forcings": spatial,
             }
 
             if self.domain is not None:
@@ -872,6 +879,12 @@ class CausalClimateDataMultiScaleScenarioModule(ClimateDataModule):
             global_lag=self.hparams.global_lag,
             global_memory_years=getattr(self.hparams, "global_memory_years", None),  # thesis opt-in
             global_forcing_log=getattr(self.hparams, "global_forcing_log", None),  # thesis opt-in
+            global_forcing_ebm=getattr(
+                self.hparams, "global_forcing_ebm", None
+            ),  # thesis opt-in: ocean-response channel
+            # thesis opt-in: extra training runs (single-forcing experiments); never loaded for the test set
+            extra_train_runs=getattr(self.hparams, "extra_train_runs", None) if mode != "test" else None,
+            extra_train_data_dir=getattr(self.hparams, "extra_train_data_dir", None),
         )
 
     def _get_multiscale_causal_data(self, dataset, data, global_data, mode, domain_names, ratio_train=None):
@@ -933,6 +946,30 @@ class CausalClimateDataMultiScaleScenarioModule(ClimateDataModule):
             global_lookback=dataset.global_lookback,
         )
 
+        # thesis (opt-in): extra training runs, each added as one more scenario. No extra runs = nothing changes.
+        for run in getattr(dataset, "extra_runs", []):
+            common = dict(
+                global_data=run["global_forcing"],
+                spatial_tau=self.tau,
+                future_timesteps=self.future_timesteps,
+                ratio_train=ratio_train,
+                interval_length=self.train_val_interval_length,
+                mode="train+val",
+                domain_names=[run["name"]],
+                global_prefix=dataset.norm_global_forcing_data_hist if run["prefix"] == "historical" else None,
+                global_lookback=dataset.global_lookback,
+            )
+            train_target_run, val_target_run = dataset.get_multiscale_causal_data(data=run["target"], **common)
+            train_forcing_run, val_forcing_run = dataset.get_multiscale_causal_data(
+                data=run["spatial_forcing"], **common
+            )
+            train_target_ssp = self._append_samples(train_target_ssp, train_target_run)
+            train_spatial_forcing_ssp = self._append_samples(train_spatial_forcing_ssp, train_forcing_run)
+            if val_target_ssp is not None:
+                val_target_ssp = self._append_samples(val_target_ssp, val_target_run)
+                val_spatial_forcing_ssp = self._append_samples(val_spatial_forcing_ssp, val_forcing_run)
+            print(f"EXTRA training run {run['name']}: {len(train_target_run[0])} training samples")
+
         train = self._merge_historical_and_ssp_multiscale(
             target_ssp=train_target_ssp,
             target_hist=train_target_hist,
@@ -975,6 +1012,15 @@ class CausalClimateDataMultiScaleScenarioModule(ClimateDataModule):
             domain=test_domain,
             global_response_mode="mean",
         )
+
+    @staticmethod
+    def _append_samples(first, second):
+        """Thesis (opt-in): join two (x, y, global, domain) sample tuples along the sample axis."""
+        if len(second[0]) == 0:
+            return first
+        if len(first[0]) == 0:
+            return second
+        return tuple(np.concatenate((a, b), axis=0) for a, b in zip(first, second))
 
     def _merge_historical_and_ssp_multiscale(
         self,
@@ -1026,7 +1072,10 @@ class CausalClimateDataMultiScaleScenarioModule(ClimateDataModule):
             aerosol_forcing=spatial_forcing,
             domain=domain,
             global_response_mode=global_response_mode,
-            n_global_memory=len(getattr(self.hparams, "global_memory_years", None) or []),  # thesis opt-in
+            # thesis opt-in: extra channels per global forcing = memory timescales (+1 for the ocean-response channel)
+            n_global_memory=len(getattr(self.hparams, "global_memory_years", None) or [])
+            + (1 if getattr(self.hparams, "global_forcing_ebm", None) else 0),
+            spatial_forcing_zero=getattr(self.hparams, "spatial_forcing_zero", False),  # thesis opt-in
         )
 
     @staticmethod

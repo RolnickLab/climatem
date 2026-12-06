@@ -1,0 +1,2 @@
+run,pred_K_y1-10,true_K_y1-10,ratio_y1-10,pred_K_y11-20,true_K_y11-20,ratio_y11-20,pred_K_y41-50,true_K_y41-50,ratio_y41-50,rmse_annual_K
+physics_s2_iter100k,0.950,0.815,1.166,1.411,1.032,1.366,2.300,1.684,1.366,0.478

@@ -153,6 +153,8 @@ def main(
             global_lag = data_params.global_lag, # New: global lag
             global_memory_years=getattr(data_params, "global_memory_years", None),  # thesis opt-in: memory channels
             global_forcing_log=getattr(data_params, "global_forcing_log", None),  # thesis opt-in: log of co2mass etc.
+            global_forcing_ebm=getattr(data_params, "global_forcing_ebm", None),  # thesis opt-in: ocean response
+            spatial_forcing_zero=getattr(data_params, "spatial_forcing_zero", False),  # thesis opt-in: no aerosol maps
         )
         savar_data_args=dict(            
             # Below SAVAR data arguments
@@ -214,6 +216,9 @@ def main(
                     **common_data_args,
                     "x4_model": getattr(data_params, "x4_model", "NorESM2-MM"),
                     "x4_data_dir": getattr(data_params, "x4_data_dir", None),
+                    # thesis (opt-in): extra training runs (single-forcing experiments); None = as before
+                    "extra_train_runs": getattr(data_params, "extra_train_runs", None),
+                    "extra_train_data_dir": getattr(data_params, "extra_train_data_dir", None),
                 },
             },
         }
@@ -303,6 +308,9 @@ def main(
                 from climatem.model.tsdcd_latent_hierarchy_raw import HierarchicalLatentTSDCD
                 logger.info("Instantiate Hierarchical LatentTSDCD! Forcings as condition")
                 memory_years = list(getattr(data_params, "global_memory_years", None) or [])
+                extra_labels = [f"mem{y:g}y" for y in memory_years] + (
+                    ["ebm"] if getattr(data_params, "global_forcing_ebm", None) else []
+                )  # thesis opt-in: channels after the 6 lag values
                 assert model_params.use_exogenous, "use_exogenous must be enabled to use raw forcings"
                 model = HierarchicalLatentTSDCD(
                     **common_model_kwargs,
@@ -316,8 +324,12 @@ def main(
                     attention_gate_coeff=model_params.attention_gate_coeff,
                     attention_gate_anchor=model_params.attention_gate_anchor,
                     # thesis opt-in: forcing-memory channels appended to the 6 lag values (None = Shan's tau + 1)
-                    n_forcing_lags=(len(RESPONSE_INTERVALS) + len(memory_years)) if memory_years else None,
-                    forcing_memory_labels=[f"mem{y:g}y" for y in memory_years],
+                    n_forcing_lags=(len(RESPONSE_INTERVALS) + len(extra_labels)) if extra_labels else None,
+                    forcing_memory_labels=extra_labels,
+                    global_to_map=model_params.global_to_map,  # thesis opt-in: direct z2 -> map route
+                    forcing_response=getattr(model_params, "forcing_response", "free"),  # thesis: fixed forcing shape
+                    physics_co2=getattr(model_params, "physics_co2", None),
+                    physics_ch4=getattr(model_params, "physics_ch4", None),
                 )
         # case _:
         #     raise ValueError(
@@ -565,6 +577,10 @@ if __name__ == "__main__":
     params["data_params"]["data_dir"] = params["data_params"]["data_dir"].replace("$SCRATCH", scratch_path)
     if params["data_params"].get("x4_data_dir"):
         params["data_params"]["x4_data_dir"] = params["data_params"]["x4_data_dir"].replace("$SCRATCH", scratch_path)
+    if params["data_params"].get("extra_train_data_dir"):
+        params["data_params"]["extra_train_data_dir"] = params["data_params"]["extra_train_data_dir"].replace(
+            "$SCRATCH", scratch_path
+        )
     logger.info("new data path: %s", params["data_params"]["data_dir"])
 
     params["exp_params"]["exp_path"] = params["exp_params"]["exp_path"].replace("$SCRATCH", scratch_path)

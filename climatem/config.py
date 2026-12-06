@@ -83,8 +83,18 @@ class dataParams:
         global_memory_years: List[float] = None,
         # thesis opt-in: global forcing variables fed as their natural log (e.g. ["co2mass"]); None = raw (as before)
         global_forcing_log: List[str] = None,
+        spatial_forcing_zero: bool = False,  # thesis opt-in: feed zeros instead of the BC/SO2 maps (no aerosol input)
+        # thesis opt-in: FaIR 3-layer ocean parameters -> one extra channel per global forcing holding the ocean
+        # surface temperature (K) that forcing alone would give; keys ocean_heat_capacity, ocean_heat_transfer,
+        # deep_ocean_efficacy, co2_pi, ch4_pi. None = off (as before). Used with model_params.forcing_response="ebm".
+        global_forcing_ebm: dict = None,
         x4_model: str = "NorESM2-MM",  # thesis: climate model of the abrupt-4xCO2 test block (Shan: NorESM2-MM)
         x4_data_dir: str = None,  # thesis: CMIP6 root holding that abrupt-4xCO2 run; None = climateset_data
+        # thesis opt-in: extra training runs, e.g. [{"name": "hist-GHG+ssp245-GHG", "segments": [["DAMIP", "hist-GHG"],
+        # ["DAMIP", "ssp245-GHG"]], "prefix": None}]; prefix "historical" = the run starts where historical ends.
+        # None = off (as before).
+        extra_train_runs: List[dict] = None,
+        extra_train_data_dir: str = None,  # thesis: CMIP6 root holding those runs; None = climateset_data
         **kwargs,  # accept any new keys in the parameter configs (for reloading the returned extra parameters)
     ):
         self.data_dir = data_dir
@@ -124,8 +134,12 @@ class dataParams:
         self.global_lag = global_lag
         self.global_memory_years = list(global_memory_years) if global_memory_years else []
         self.global_forcing_log = list(global_forcing_log) if global_forcing_log else []
+        self.spatial_forcing_zero = bool(spatial_forcing_zero)
+        self.global_forcing_ebm = dict(global_forcing_ebm) if global_forcing_ebm else None
         self.x4_model = x4_model
         self.x4_data_dir = x4_data_dir
+        self.extra_train_runs = list(extra_train_runs) if extra_train_runs else None
+        self.extra_train_data_dir = extra_train_data_dir
 
 
 # # This class is only for debugging and for setting some params to the true aprams when training picabu
@@ -215,6 +229,14 @@ class modelParams:
         attention_gate_init: float = 3.0,  # thesis: gate logit init (sigmoid(3) = 0.95, all edges open)
         attention_gate_coeff: float = 0.0,  # thesis: L1 weight on the gates in the loss (0 = off)
         attention_gate_anchor: bool = False,  # thesis: pin the z2 t-1 gate at 1 (else L1 shrinks all gates freely)
+        global_to_map: str = "none",  # thesis: "offset" = decoded map + w[pixel] * z2 (direct CO2 route); "none" = off
+        # thesis: "physics" = a*ln(CO2/PI) + b*(sqrt(CH4/PI)-1) inside the attention transition; "ebm" = a * (ocean
+        # response channel of CO2 + of CH4, see data_params.global_forcing_ebm); "free" = as before
+        forcing_response: str = "free",
+        physics_co2: List[
+            float
+        ] = None,  # thesis: [norm mean, norm std, pre-industrial raw co2mass]; needed for "physics"
+        physics_ch4: List[float] = None,  # thesis: [norm mean, norm std, pre-industrial raw ch4global]
         # first check if z_climate and z_aerosol are mapped to the same locations. If so, then allow transition from z_aerosol to z_climate
     ):
         self.instantaneous = instantaneous
@@ -257,6 +279,10 @@ class modelParams:
         self.attention_gate_init = attention_gate_init
         self.attention_gate_coeff = attention_gate_coeff
         self.attention_gate_anchor = attention_gate_anchor
+        self.global_to_map = global_to_map
+        self.forcing_response = forcing_response
+        self.physics_co2 = list(physics_co2) if physics_co2 else None
+        self.physics_ch4 = list(physics_ch4) if physics_ch4 else None
 
 
 class optimParams:

@@ -60,6 +60,9 @@ class AttentionTransitionGlobal(nn.Module):
         n_forcing_lags: Optional[int] = None,
         gate_anchor: bool = False,
         memory_labels: Optional[List[str]] = None,  # thesis: labels of the forcing-memory channels after the 6 lags
+        forcing_response: str = "free",  # thesis opt-in: "physics" = fixed-shape forcing term (see class docstring)
+        physics_co2: Optional[List[float]] = None,  # [norm mean, norm std, pre-industrial raw] of co2mass
+        physics_ch4: Optional[List[float]] = None,  # [norm mean, norm std, pre-industrial raw] of ch4global
     ):
         super().__init__()
         self.d = d
@@ -72,6 +75,31 @@ class AttentionTransitionGlobal(nn.Module):
         self.use_exogenous = self.use_co2 or self.use_ch4
         self.n_forcing_lags = n_forcing_lags if n_forcing_lags is not None else tau + 1  # Shan: tau + 1 samples
         self.memory_labels = list(memory_labels) if memory_labels else []
+        # thesis (opt-in) "physics": the forcings no longer enter the free head. The next z2 is
+        #   head(attention over the z2 tokens only)
+        #   + a * sum_j w_j ln(CO2_j / CO2_PI) + b * sum_j v_j (sqrt(CH4_j / CH4_PI) - 1)
+        # with w, v the (gated) attention weights over the CO2 and CH4 tokens and a, b two learned scalars. The
+        # log (Myhre et al. 1998 / Etminan et al. 2016) and the square root (Myhre et al. 1998) are the standard
+        # radiative-forcing shapes, so the model learns only the strength (K per doubling) and the lag weights.
+        # thesis (opt-in) "ebm": the last token of each gas is the ocean-response channel (K, from the loader); the next
+        # z2 is head(attention over the z2 tokens only) + a * (ebm_CO2 + ebm_CH4). One learned strength a; the timing
+        # comes from the 3-layer ocean model, the forcing shapes from Myhre et al. 1998.
+        if forcing_response not in ("free", "physics", "ebm"):
+            raise ValueError(f"forcing_response must be 'free', 'physics' or 'ebm', got {forcing_response!r}")
+        self.forcing_response = forcing_response
+        if forcing_response == "ebm":
+            if "ebm" not in self.memory_labels:
+                raise ValueError("forcing_response='ebm' needs the 'ebm' channel (data_params.global_forcing_ebm)")
+            self.forcing_scale = nn.Parameter(torch.full((d * d_z, 2), 0.5))  # only [:, 0] is used (one strength)
+        if forcing_response == "physics":
+            if (self.use_co2 and not physics_co2) or (self.use_ch4 and not physics_ch4):
+                raise ValueError(
+                    "forcing_response='physics' needs physics_co2 / physics_ch4 = [mean, std, pre-industrial]"
+                )
+            self.register_buffer("co2_stats", torch.tensor(physics_co2 or [0.0, 1.0, 1.0], dtype=torch.float32))
+            self.register_buffer("ch4_stats", torch.tensor(physics_ch4 or [0.0, 1.0, 1.0], dtype=torch.float32))
+            n_out_ = d * d_z
+            self.forcing_scale = nn.Parameter(torch.full((n_out_, 2), 0.5))  # a (CO2) and b (CH4) per output
         self.attention_dim = attention_dim
         self.use_gate = gate
 
@@ -167,12 +195,70 @@ class AttentionTransitionGlobal(nn.Module):
         if self.use_gate:
             g = self.gate(sample=self.training)[out_idx]  # (T,)
             logits = logits + torch.log(g + 1e-6)
+        if self.forcing_response == "physics":
+            return self._forward_physics(logits, vals, out_idx, y_co2, y_ch4)
+        if self.forcing_response == "ebm":
+            return self._forward_ebm(logits, vals, out_idx, y_co2, y_ch4)
         alpha = F.softmax(logits, dim=-1)  # (b, T): the implicit graph row for this output
         ctx = (alpha.unsqueeze(-1) * vals).sum(dim=1)  # (b, D)
         self._attn_batch[out_idx] = alpha.detach()
         if all(a is not None for a in self._attn_batch):
             self.last_attention = torch.stack(self._attn_batch, dim=1)  # (b, n_out, T)
         return self.head[out_idx](ctx)
+
+    def _forward_ebm(self, logits, vals, out_idx, y_co2, y_ch4):
+        """Ocean-response term: a * (last CO2 token + last CH4 token), the loader's 3-layer ocean temperatures (K)."""
+        b = logits.size(0)
+        nz = self.n_z_tokens
+        alpha_z = F.softmax(logits[:, :nz], dim=-1)
+        ctx = (alpha_z.unsqueeze(-1) * vals[:, :nz]).sum(dim=1)  # dynamics: z2 tokens only
+        out = self.head[out_idx](ctx)
+        term = torch.zeros(b, 1, device=logits.device, dtype=logits.dtype)
+        alphas = [alpha_z]
+        for use, y in ((self.use_co2, y_co2), (self.use_ch4, y_ch4)):
+            if not use:
+                continue
+            tok = y.reshape(b, -1)
+            term = term + tok[:, -1:]
+            one_hot = torch.zeros(b, tok.size(1), device=logits.device, dtype=logits.dtype)
+            one_hot[:, -1] = 1.0
+            alphas.append(one_hot)  # readout: the gas groups read their ebm channel only
+        out = out + self.forcing_scale[out_idx, 0] * term
+        self._attn_batch[out_idx] = torch.cat(alphas, dim=-1).detach()
+        if all(a is not None for a in self._attn_batch):
+            self.last_attention = torch.stack(self._attn_batch, dim=1)
+        return out
+
+    def _forward_physics(self, logits, vals, out_idx, y_co2, y_ch4):
+        """Fixed-shape forcing term; the softmax runs separately inside each token group (z2, CO2, CH4)."""
+        b = logits.size(0)
+        nz = self.n_z_tokens
+        groups = [(0, nz)]
+        if self.use_co2:
+            groups.append((nz, nz + self.n_forcing_lags))
+        if self.use_ch4:
+            start = nz + (self.n_forcing_lags if self.use_co2 else 0)
+            groups.append((start, start + self.n_forcing_lags))
+        alphas = [F.softmax(logits[:, lo:hi], dim=-1) for lo, hi in groups]
+        ctx = (alphas[0].unsqueeze(-1) * vals[:, : groups[0][1]]).sum(dim=1)  # dynamics: z2 tokens only
+        out = self.head[out_idx](ctx)
+        k = 1
+        if self.use_co2:
+            m, sd, pi = self.co2_stats
+            raw = (y_co2.reshape(b, -1) * sd + m).clamp(min=1e-3 * pi)
+            term = (alphas[k] * torch.log(raw / pi)).sum(dim=1, keepdim=True)  # weighted ln(CO2 / CO2_PI)
+            out = out + self.forcing_scale[out_idx, 0] * term
+            k += 1
+        if self.use_ch4:
+            m, sd, pi = self.ch4_stats
+            raw = (y_ch4.reshape(b, -1) * sd + m).clamp(min=1e-3 * pi)
+            term = (alphas[k] * (torch.sqrt(raw / pi) - 1.0)).sum(dim=1, keepdim=True)  # weighted sqrt shape
+            out = out + self.forcing_scale[out_idx, 1] * term
+        alpha = torch.cat(alphas, dim=-1)  # readout: each group sums to 1 on its own
+        self._attn_batch[out_idx] = alpha.detach()
+        if all(a is not None for a in self._attn_batch):
+            self.last_attention = torch.stack(self._attn_batch, dim=1)
+        return out
 
     # ---------------------------------------------------------------- readout
     @torch.no_grad()

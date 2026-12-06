@@ -231,6 +231,10 @@ class HierarchicalLatentTSDCD(nn.Module):
         attention_gate_anchor: bool = False,  # keep the z2 t-1 gate at 1 (anchors the scale of the other gates)
         n_forcing_lags=None,  # thesis opt-in: values per global forcing (6 lags + memory); None = tau + 1 as before
         forcing_memory_labels=None,  # thesis: labels of the memory channels, for the attention readout
+        global_to_map: str = "none",  # thesis opt-in: "offset" adds w[pixel] * z2_t to the decoded map (w init 0)
+        forcing_response: str = "free",  # thesis opt-in: "physics" = fixed log/sqrt forcing shape in the attention
+        physics_co2=None,  # [norm mean, norm std, pre-industrial raw] of co2mass, needed for "physics"
+        physics_ch4=None,  # same for ch4global
         **args,
     ):
         """
@@ -418,6 +422,14 @@ class HierarchicalLatentTSDCD(nn.Module):
                 d_y_so2=d_y_so2,
                 local_impact=map_aerosol_to_climate,
             )
+        # thesis (opt-in): direct route from the global latent to the temperature map. With "offset" the decoded
+        # map gets + global_map_w * z2_t (one learned weight per pixel, initialised at 0, so training starts
+        # from exactly Shan's model); "none" (default) leaves the decoder untouched.
+        if global_to_map not in ("none", "offset"):
+            raise ValueError(f"global_to_map must be 'none' or 'offset', got {global_to_map!r}")
+        self.global_to_map = global_to_map
+        if global_to_map == "offset":
+            self.global_map_w = nn.Parameter(torch.zeros(d, d_x))
         # Global transition model, single latent: no mask, no parameter-sharing
         self.global_transition = global_transition
         use_gate = global_transition == "attention" and attention_gate
@@ -441,8 +453,13 @@ class HierarchicalLatentTSDCD(nn.Module):
                 gate_anchor=attention_gate_anchor,
                 n_forcing_lags=n_forcing_lags,
                 memory_labels=forcing_memory_labels,
+                forcing_response=forcing_response,
+                physics_co2=physics_co2,
+                physics_ch4=physics_ch4,
             )
         elif global_transition == "mlp":
+            if forcing_response != "free":
+                raise ValueError(f"forcing_response={forcing_response!r} needs global_transition='attention'")
             self.transition_model_global = TransitionModelGlobal(
                 self.d,
                 self.d_z2,
@@ -654,8 +671,13 @@ class HierarchicalLatentTSDCD(nn.Module):
         # print("This is giving us the pz_mu and pz_std that we use later.")
         return mu, std
 
-    def decode(self, z):
-        """Decode x from z."""
+    def decode(self, z, z_global=None):
+        """
+        Decode x from z.
+
+        z_global (thesis, opt-in): the global latent at the decoded month, any shape starting with the batch (or a
+        divisor of it, e.g. (b, ...) for z of batch num_samples * b); used only when global_to_map == "offset".
+        """
 
         mu = torch.zeros(z.size(0), self.d, self.d_x)
         std = torch.zeros(z.size(0), self.d, self.d_x)
@@ -669,6 +691,14 @@ class HierarchicalLatentTSDCD(nn.Module):
 
             mu[:, i] = px_mu
             std[:, i] = torch.exp(0.5 * px_logvar)
+
+        if getattr(self, "global_to_map", "none") == "offset" and z_global is not None:
+            g = z_global.reshape(z_global.size(0), -1)[:, :1]  # (b, 1): the first global latent
+            if g.size(0) != z.size(0):
+                if z.size(0) % g.size(0) != 0:
+                    raise ValueError(f"z_global batch {g.size(0)} does not divide z batch {z.size(0)}")
+                g = g.repeat(z.size(0) // g.size(0), 1)
+            mu = mu + self.global_map_w.unsqueeze(0) * g.unsqueeze(-1)  # (b, d, d_x)
 
         return mu, std
 
@@ -720,7 +750,7 @@ class HierarchicalLatentTSDCD(nn.Module):
         # get params from decoder p(x^t | z^t)
         # we pass only the last z to the decoder, to get xs.
 
-        px_mu, px_std = self.decode(z[:, -1])
+        px_mu, px_std = self.decode(z[:, -1], z_global=z2[:, -1])
 
         # set distribution with obtained parameters
         if self.distr_decoder.__name__ == "GEVDistribution":
@@ -812,7 +842,7 @@ class HierarchicalLatentTSDCD(nn.Module):
 
         # get params from decoder p(x^t | z^t)
         # we pass only the last z to the decoder, to get xs.
-        px_mu, px_std = self.decode(pz_mu)
+        px_mu, px_std = self.decode(pz_mu, z_global=(z2_mu if self.instantaneous else pz2_mu))
 
         return px_mu, px_std
 
@@ -853,7 +883,7 @@ class HierarchicalLatentTSDCD(nn.Module):
             pz_mu, pz_std = self.transition(z[:, :-1].clone(), pz2_mu.clone(), mask, y_aerosol=y_aerosol, y_so2=y_so2)
 
         # decode
-        px_mu, _ = self.decode(pz_mu)
+        px_mu, _ = self.decode(pz_mu, z_global=pz2_mu)
 
         return px_mu, y, z, pz_mu, pz_std  # , pz2_mu
 
@@ -915,7 +945,7 @@ class HierarchicalLatentTSDCD(nn.Module):
             pz_mu, pz_std = self.transition(z[:, :-1].clone(), pz2_mu, mask, y_aerosol=y_aerosol, y_so2=y_so2)
 
         # decode
-        px_mu, _ = self.decode(pz_mu)
+        px_mu, _ = self.decode(pz_mu, z_global=pz2_mu)
 
         return px_mu, y, z, pz_mu, pz_std
 
@@ -964,14 +994,14 @@ class HierarchicalLatentTSDCD(nn.Module):
             # TODO: Remove this for loop
             for i in range(num_samples):
                 z_samples[i] = self.distr_transition(pz_mu, pz_std).sample()
-                samples_from_zs[i], _ = self.decode(z_samples[i])
+                samples_from_zs[i], _ = self.decode(z_samples[i], z_global=pz2_mu)
 
                 # some_decoded_samples_mu, some_decoded_samples_std = self.decode(z_samples[i])
 
                 # samples_from_zs[i] = some_decoded_samples_mu
 
             # decode
-            px_mu, px_std = self.decode(pz_mu)
+            px_mu, px_std = self.decode(pz_mu, z_global=pz2_mu)
 
             # here we decode from pz_mu, and then sample from the distribution over xs.
             # note this will simply give us chequerboards.
@@ -1062,7 +1092,8 @@ class HierarchicalLatentTSDCD(nn.Module):
 
                 # self.distr_transition(pz_mu, pz_std).log_prob(z_samples[i]) gives log probability
             samples_from_zs, some_decoded_samples_std = self.decode(
-                z_samples.reshape(z_samples.size(0) * z_samples.size(1), z_samples.size(2), z_samples.size(3))
+                z_samples.reshape(z_samples.size(0) * z_samples.size(1), z_samples.size(2), z_samples.size(3)),
+                z_global=pz2_mu,
             )
             samples_from_zs = samples_from_zs.reshape(z_samples.size(0), z_samples.size(1), z_samples.size(2), self.d_x)
             # some_decoded_samples_mu, some_decoded_samples_std = self.decode(z_samples[i])
@@ -1070,7 +1101,7 @@ class HierarchicalLatentTSDCD(nn.Module):
             # samples_from_zs[i] = some_decoded_samples_mu
 
             # decode
-            px_mu, px_std = self.decode(pz_mu.unsqueeze(2))
+            px_mu, px_std = self.decode(pz_mu.unsqueeze(2), z_global=pz2_mu)
             px_mu = px_mu.squeeze(2)
             px_std = px_std.squeeze(2)
 

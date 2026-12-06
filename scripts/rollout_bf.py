@@ -209,6 +209,8 @@ def main(
     rollout_steps,
     selection,
     freeze_spatial_forcings=False,  # thesis opt-in: BC/SO2 maps held at first-year values (by calendar month)
+    spatial_forcings_npz=None,  # thesis opt-in: BC/SO2 maps of every step taken from another rollout's gt npz
+    custom_scenario_npz=None,  # thesis opt-in: fully prescribed scenario (forcings, truth, start state) from an npz
 ):
     """
     :param hp: object containing hyperparameter values
@@ -268,6 +270,8 @@ def main(
             global_lag= data_params.global_lag,
             global_memory_years=getattr(data_params, "global_memory_years", None),  # thesis opt-in
             global_forcing_log=getattr(data_params, "global_forcing_log", None),  # thesis opt-in: log of co2mass etc.
+            global_forcing_ebm=getattr(data_params, "global_forcing_ebm", None),  # thesis opt-in: ocean response
+            spatial_forcing_zero=getattr(data_params, "spatial_forcing_zero", False),  # thesis opt-in: no aerosol maps
         )
         savar_args=dict(            
             time_len=savar_params.time_len,
@@ -322,6 +326,12 @@ def main(
     ssp = common_args["test_scenarios"][0]
     if freeze_spatial_forcings:
         ssp = f"{ssp}_frozenaer"  # naming only: output folder and gt npz; the loader still reads the real scenario
+    if spatial_forcings_npz:
+        ssp = f"{ssp}_aerswap"  # naming only, as above
+    custom = None
+    if custom_scenario_npz:
+        custom = dict(np.load(custom_scenario_npz))
+        ssp = f"custom-{str(custom['label'])}"  # naming only; the loaded scenario gives shapes and reference spectra
 
     if model_params.instantaneous:
         print("Using instantaneous connections")
@@ -430,7 +440,8 @@ def main(
 
                     # self.distr_transition(pz_mu, pz_std).log_prob(z_samples[i]) gives log probability
                 samples_from_zs, some_decoded_samples_std = self.decode(
-                    z_samples.reshape(z_samples.size(0) * z_samples.size(1), z_samples.size(2), z_samples.size(3))
+                    z_samples.reshape(z_samples.size(0) * z_samples.size(1), z_samples.size(2), z_samples.size(3)),
+                    z_global=pz2_mu,
                 )
                 samples_from_zs = samples_from_zs.reshape(z_samples.size(0), z_samples.size(1), z_samples.size(2), self.d_x)
                 # some_decoded_samples_mu, some_decoded_samples_std = self.decode(z_samples[i])
@@ -454,7 +465,7 @@ def main(
                         ) 
 
                 # decode
-                px_mu, px_std = self.decode(pz_mu.unsqueeze(2))
+                px_mu, px_std = self.decode(pz_mu.unsqueeze(2), z_global=pz2_mu)
                 px_mu = px_mu.squeeze(2)
                 px_std = px_std.squeeze(2)
 
@@ -471,6 +482,9 @@ def main(
                 return samples_from_xs, samples_from_zs, y, z_samples_logprob, pz2_mu
             return samples_from_xs, samples_from_zs, y    
     memory_years = list(getattr(data_params, "global_memory_years", None) or [])
+    extra_labels = [f"mem{y:g}y" for y in memory_years] + (
+        ["ebm"] if getattr(data_params, "global_forcing_ebm", None) else []
+    )  # thesis opt-in: channels after the 6 lag values
     match experiment_params.d_z_global:
         case 0:
             model = LatentTSDCD(**common_model_kwargs)
@@ -487,8 +501,12 @@ def main(
                 attention_gate_coeff=getattr(model_params, "attention_gate_coeff", 0.0),
                 attention_gate_anchor=getattr(model_params, "attention_gate_anchor", False),
                 # thesis opt-in: forcing-memory channels (None = Shan's tau + 1 lag values)
-                n_forcing_lags=(len(RESPONSE_INTERVALS) + len(memory_years)) if memory_years else None,
-                forcing_memory_labels=[f"mem{y:g}y" for y in memory_years],
+                n_forcing_lags=(len(RESPONSE_INTERVALS) + len(extra_labels)) if extra_labels else None,
+                forcing_memory_labels=extra_labels,
+                global_to_map=getattr(model_params, "global_to_map", "none"),  # thesis opt-in
+                forcing_response=getattr(model_params, "forcing_response", "free"),  # thesis: fixed forcing shape
+                physics_co2=getattr(model_params, "physics_co2", None),
+                physics_ch4=getattr(model_params, "physics_ch4", None),
                 selection=selection
             )
     # read paths 
@@ -582,6 +600,12 @@ def main(
     x_samples, y_samples = sample_from_tensor_reproducibly(x, y, rollout_params.batch_size)
     # x_samples, y_samples = x[:rollout_params.batch_size], y[:rollout_params.batch_size]
     x_samples = x_samples[:, 0:1].repeat(1, 5, 1, 1)
+    if custom is not None and "x_start" in custom:
+        # thesis (opt-in): the rollout starts from the state given in the npz instead of the loaded scenario's
+        if tuple(custom["x_start"].shape) != tuple(x_samples.shape):
+            raise ValueError(f"x_start has shape {custom['x_start'].shape}, need {tuple(x_samples.shape)}")
+        x_samples = torch.as_tensor(custom["x_start"], dtype=x_samples.dtype, device=x_samples.device)
+        print(f"CUSTOM scenario: start state read from {custom_scenario_npz}")
     np.save(
         save_path / "forpowerspectra_random1_batch_xs_we_start_with.npy",
         x_samples.detach().cpu().numpy(),
@@ -601,6 +625,32 @@ def main(
         all_so2 = all_so2[idx]
         gt_y = (all_y, all_co2, all_aerosols, all_ch4, all_so2)
         print(f"FROZEN spatial forcings: BC/SO2 windows repeat the first 12 steps for {all_aerosols.shape[0]} steps")
+    if spatial_forcings_npz:
+        # thesis (opt-in): aerosol-swap test — the BC and SO2 windows of every step come from the gt npz that another
+        # rollout saved (e.g. ssp370 with the maps held at 2015). Temperature target and global forcings untouched.
+        swap = np.load(spatial_forcings_npz)
+        for key, own in (("all_aerosols", all_aerosols), ("all_so2", all_so2)):
+            if tuple(swap[key].shape) != tuple(own.shape):
+                raise ValueError(f"{key} in {spatial_forcings_npz} has shape {swap[key].shape}, need {tuple(own.shape)}")
+        all_aerosols = torch.as_tensor(swap["all_aerosols"], dtype=all_aerosols.dtype, device=all_aerosols.device)
+        all_so2 = torch.as_tensor(swap["all_so2"], dtype=all_so2.dtype, device=all_so2.device)
+        gt_y = (all_y, all_co2, all_aerosols, all_ch4, all_so2)
+        print(f"SWAPPED spatial forcings: BC/SO2 windows read from {spatial_forcings_npz}")
+    if custom is not None:
+        # thesis (opt-in): every array present in the npz replaces the loaded scenario's own, step by step
+        series = {"all_y": all_y, "all_co2": all_co2, "all_aerosols": all_aerosols, "all_ch4": all_ch4,
+                  "all_so2": all_so2}
+        for key, own in series.items():
+            if key not in custom:
+                continue
+            if tuple(custom[key].shape) != tuple(own.shape):
+                raise ValueError(f"{key} in {custom_scenario_npz} has shape {custom[key].shape}, need {tuple(own.shape)}")
+            series[key] = torch.as_tensor(custom[key], dtype=own.dtype, device=own.device)
+            print(f"CUSTOM scenario: {key} read from {custom_scenario_npz}")
+        all_y, all_co2, all_aerosols, all_ch4, all_so2 = (series[k] for k in series)
+        gt_y = (all_y, all_co2, all_aerosols, all_ch4, all_so2)
+        if "all_y" in custom:
+            y_samples = all_y[0].to(dtype=y_samples.dtype, device=y_samples.device).reshape(y_samples.shape)
 
     np.savez(
         save_path / f"gt_all_y_{ssp}.npz",
@@ -1752,10 +1802,15 @@ if __name__ == "__main__":
         result_path = f"bs_{rollout_params.batch_size}_np_{rollout_params.num_particles}_npp_{rollout_params.num_particles_per_particle}_t_{rollout_steps}_sc_{selection}_temp_{rollout_params.tempering}_iter{iter_id}"
         # check_corr_co2_aerosol(Path(f"{scratch_path}/results/{args.exp_id}/rollouts/{result_path}"),ssps = ["ssp370"])
         freeze = bool(getattr(args, "freeze_spatial_forcings", False))  # thesis opt-in
+        swap_npz = getattr(args, "spatial_forcings_npz", None)  # thesis opt-in
+        custom_npz = getattr(args, "custom_scenario_npz", None)  # thesis opt-in
         final_picontrol_particles = main(experiment_params, data_params, train_params, model_params, optim_params,
                                          plot_params, savar_params, rollout_params, exp_id, iter_id, test_scenarios,
-                                         rollout_steps, selection, freeze_spatial_forcings=freeze)
-        label = test_scenarios[0] + ("_frozenaer" if freeze else "")
+                                         rollout_steps, selection, freeze_spatial_forcings=freeze,
+                                         spatial_forcings_npz=swap_npz, custom_scenario_npz=custom_npz)
+        label = test_scenarios[0] + ("_frozenaer" if freeze else "") + ("_aerswap" if swap_npz else "")
+        if custom_npz:
+            label = f"custom-{str(np.load(custom_npz)['label'])}"
         traj = Path(f"{scratch_path}/results/{args.exp_id}/rollouts/{result_path}")
         load_rollouts_single(traj, ssp=label, selection=selection)
     # load_rollouts_all(Path(f"{scratch_path}/results/{args.exp_id}/rollouts/{result_path}"),ssps =total_scenarios, selection=selection)

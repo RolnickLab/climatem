@@ -1199,6 +1199,40 @@ def exponential_memory(series, years, months_per_year=12):
     return out.reshape((n_scen, n_time, n_var * len(years)) + series.shape[3:]).astype("float32")
 
 
+EBM_CO2_COEFF = 5.35  # W m-2 per e-fold of CO2 (Myhre et al. 1998)
+EBM_CH4_COEFF = 0.036  # W m-2 per sqrt(ppb) (Myhre et al. 1998)
+
+
+def ebm_surface_temperature(forcing, params, months_per_year=12):
+    """
+    Surface temperature of FaIR's 3-layer ocean energy-balance model driven by a monthly forcing (thesis, opt-in).
+
+    Layer 1 (surface), 2 and 3 (deep ocean), as in FaIR 2.x: C1 dT1/dt = F - k1 T1 - k2 (T1 - T2),
+    C2 dT2/dt = k2 (T1 - T2) - eps k3 (T2 - T3), C3 dT3/dt = k3 (T2 - T3); stepped monthly (explicit Euler), started
+    at rest.  ``params`` holds ``ocean_heat_capacity`` (3, W yr m-2 K-1), ``ocean_heat_transfer`` (3, W m-2 K-1) and
+    ``deep_ocean_efficacy`` from a FaIR fit.  The output is T1 in kelvin, same shape as ``forcing`` (time on axis 1).
+    """
+    forcing = np.asarray(forcing, dtype=np.float64)
+    c1, c2, c3 = [float(v) for v in params["ocean_heat_capacity"]]
+    k1, k2, k3 = [float(v) for v in params["ocean_heat_transfer"]]
+    eps = float(params["deep_ocean_efficacy"])
+    dt = 1.0 / months_per_year
+    t1 = np.zeros(forcing.shape[:1] + forcing.shape[2:])
+    t2 = np.zeros_like(t1)
+    t3 = np.zeros_like(t1)
+    out = np.empty_like(forcing)
+    for t in range(forcing.shape[1]):
+        f = forcing[:, t]
+        d1 = (f - k1 * t1 - k2 * (t1 - t2)) / c1
+        d2 = (k2 * (t1 - t2) - eps * k3 * (t2 - t3)) / c2
+        d3 = (k3 * (t2 - t3)) / c3
+        t1 = t1 + dt * d1
+        t2 = t2 + dt * d2
+        t3 = t3 + dt * d3
+        out[:, t] = t1
+    return out.astype("float32")
+
+
 class MultiScaleMultiscenarioDataset(ClimateDataset):
 
     def __init__(
@@ -1227,11 +1261,23 @@ class MultiScaleMultiscenarioDataset(ClimateDataset):
         x4_data_dir: Optional[str] = None,
         global_memory_years: Optional[List[float]] = None,  # thesis opt-in: memory channels (exponential_memory)
         global_forcing_log: Optional[List[str]] = None,  # thesis opt-in: global forcings fed as log (e.g. co2mass)
+        global_forcing_ebm: Optional[
+            dict
+        ] = None,  # thesis opt-in: 3-layer ocean response channel (ebm_surface_temperature)
+        extra_train_runs: Optional[List[dict]] = None,  # thesis opt-in: extra training runs, see _load_extra_run
+        extra_train_data_dir: Optional[str] = None,  # thesis opt-in: CMIP6 root of those runs; None = data_dir
         *args,
         **kwargs,
     ):
         # thesis (opt-in): timescales of the exponential forcing memory appended to every global-forcing window.
         self.global_memory_years = list(global_memory_years) if global_memory_years else []
+        # thesis (opt-in): one extra channel per global forcing = surface temperature of FaIR's 3-layer ocean model
+        # driven by that forcing (CO2: 5.35 ln(C/C_PI); CH4: 0.036 (sqrt(M) - sqrt(M_PI))), in kelvin, not normalised.
+        # Keys: ocean_heat_capacity, ocean_heat_transfer, deep_ocean_efficacy, co2_pi (kg), ch4_pi (ppb).
+        self.global_forcing_ebm = dict(global_forcing_ebm) if global_forcing_ebm else None
+        self._global_forcing_norm = None  # (mean, std) of the global forcings, set once the statistics are known
+        if self.global_forcing_ebm and global_forcing_log:
+            raise ValueError("global_forcing_ebm needs the raw global forcings (global_forcing_log must be empty)")
         # thesis (opt-in): natural log of these global forcings before normalisation (statistics file gets a suffix).
         self.global_forcing_log = list(global_forcing_log) if global_forcing_log else []
         # SSP scenarios only. Historical is loaded separately and used as
@@ -1562,6 +1608,7 @@ class MultiScaleMultiscenarioDataset(ClimateDataset):
             self.norm_global_forcing_data_ssp, _ = self._apply_normalization(
                 global_forcing_data_ssp, stats["global_forcing"]
             )
+            self._global_forcing_norm = (stats["global_forcing"]["mean"], stats["global_forcing"]["std"])  # thesis
             self.norm_target_data_ssp, _ = self._apply_normalization(target_data_ssp, stats["target"])
 
         # ============================================
@@ -1575,6 +1622,112 @@ class MultiScaleMultiscenarioDataset(ClimateDataset):
             self.norm_spatial_forcing_data_ssp = spatial_forcing_data_ssp.astype("float32")
             self.norm_global_forcing_data_ssp = global_forcing_data_ssp.astype("float32")
             self.norm_target_data_ssp = target_data_ssp.astype("float32")
+
+        # thesis (opt-in): extra training runs (e.g. single-forcing experiments), each one more training scenario.
+        # Without extra_train_runs this list is empty and nothing changes.
+        self.extra_runs = self._load_extra_runs(
+            extra_train_runs,
+            extra_train_data_dir,
+            name_kwargs=dict(
+                climate_model=climate_model,
+                num_ensembles=len(ensembles),
+                variables=variables,
+                channels_last=channels_last,
+                seq_to_seq=seq_to_seq,
+            ),
+            lonlat=(lon, lat),
+            target_idx=target_idx,
+            spatial_forcing_idx=spatial_forcing_idx,
+            # both exist only when seasonality removal / global normalisation is on; None otherwise
+            season_stats=locals().get("remove_season_stats"),
+            stats=locals().get("stats"),
+        )
+
+    def _load_extra_runs(
+        self, runs, data_dir, name_kwargs, lonlat, target_idx, spatial_forcing_idx, season_stats, stats
+    ):
+        """Thesis (opt-in): load every run of `extra_train_runs`; an empty list unless training and runs are given."""
+        if not runs or self.mode not in ["train", "train+val"]:
+            return []
+        root = Path(data_dir) if data_dir else self.root_dir
+        return [
+            self._load_extra_run(
+                run,
+                root,
+                name_kwargs=dict(name_kwargs, scenarios=[run["name"]]),
+                lonlat=lonlat,
+                target_idx=target_idx,
+                spatial_forcing_idx=spatial_forcing_idx,
+                season_stats=season_stats if self.seasonality_removal else None,
+                stats=stats if self.global_normalization else None,
+            )
+            for run in runs
+        ]
+
+    def _load_extra_run(self, run, root, name_kwargs, lonlat, target_idx, spatial_forcing_idx, season_stats, stats):
+        """
+        Thesis (opt-in): load one extra training run as a single continuous monthly series.
+
+        run : {"name": str, "segments": [[activity, experiment], ...], "prefix": "historical" or None}
+            The segments are joined in time, e.g. hist-GHG (1850-2020) followed by ssp245-GHG (2021-2100).
+            prefix "historical": the run starts where historical ends (like an SSP), so its global-forcing history
+            is taken from historical.  prefix None: the run starts in 1850 and carries its own history (like
+            historical itself).
+        The target is deseasonalised with the piControl climatology and everything is normalised with the historical
+        statistics, exactly like the SSP block.  The statistics themselves are not changed by these runs.
+        Returns a dict with name, prefix, target, spatial_forcing, global_forcing (each with a leading axis of 1).
+        """
+        files = {"spatial": {}, "global": {}}
+        for variable in self.variables:
+            kind = "spatial" if variable in SPATIAL_VARIABLES else "global"
+            joined = []
+            for activity, experiment in run["segments"]:
+                var_dir = root / activity / "NCC" / "NorESM2-LM" / experiment / self.ensemble
+                var_dir = var_dir / self._table_for_variable(variable) / variable / self._grid_for_variable(variable)
+                segment_files = sorted(glob.glob(f"{var_dir}/**/*.nc", recursive=True))
+                if not segment_files:
+                    raise FileNotFoundError(f"No files found for variable={variable}, run={experiment}, path={var_dir}")
+                joined.extend(segment_files)
+            files[kind][variable] = [joined]
+
+        fname_spatial, _ = self.get_save_name_from_kwargs(mode=self.mode, file="spatial", kwargs=name_kwargs)
+        fname_global, _ = self.get_save_name_from_kwargs(mode=self.mode, file="global", kwargs=name_kwargs)
+        raw_spatial = self._load_or_build_cached_array(
+            self.output_save_dir / fname_spatial,
+            lambda: self._load_spatial_data(files["spatial"], self.spatial_variables),
+            fname_spatial,
+        )  # (1, T, num_var, 96, 144)
+        raw_global = self._load_or_build_cached_array(
+            self.output_save_dir / fname_global,
+            lambda: self._load_global_data(files["global"]),
+            fname_global,
+        )  # (1, T, global_var, 1, 1)
+        if raw_spatial.shape[1] != raw_global.shape[1] or raw_spatial.shape[1] % self.seq_len != 0:
+            raise ValueError(
+                f"extra run {run['name']}: {raw_spatial.shape[1]} months of maps, {raw_global.shape[1]} of global "
+                f"forcings; both must be equal and whole years"
+            )
+        if self.map_to_healpix:
+            raw_spatial, _, _ = remap_reg_to_healpix(raw_spatial, *lonlat)
+            raw_global = raw_global.squeeze(-1)
+        target = raw_spatial[:, :, target_idx]
+        spatial_forcing = raw_spatial[:, :, spatial_forcing_idx]
+        if season_stats is not None:
+            target, _ = self.remove_seasonality(target, months_per_year=self.seq_len, remove_season_stats=season_stats)
+        if self.global_forcing_log:
+            raw_global, _ = self._log_global_forcings(raw_global, raw_global)
+        if stats is not None:
+            spatial_forcing, _ = self._apply_normalization(spatial_forcing, stats["spatial_forcing"])
+            raw_global, _ = self._apply_normalization(raw_global, stats["global_forcing"])
+            target, _ = self._apply_normalization(target, stats["target"])
+        print(f"EXTRA training run {run['name']}: {target.shape[1]} months, prefix={run.get('prefix')}")
+        return {
+            "name": run["name"],
+            "prefix": run.get("prefix"),
+            "target": target.astype("float32"),
+            "spatial_forcing": spatial_forcing.astype("float32"),
+            "global_forcing": raw_global.astype("float32"),
+        }
 
     def _table_for_variable(self, variable: str) -> str:
         return "AERmon" if variable in AERMON_VARIABLES else "Amon"
@@ -2017,6 +2170,30 @@ class MultiScaleMultiscenarioDataset(ClimateDataset):
             out.append(d.astype("float32"))
         return out[0], out[1]
 
+    def _ebm_channels(self, series):
+        """
+        Thesis (opt-in): per global forcing, the 3-layer ocean surface temperature (K) driven by that forcing alone.
+
+        series : (1, time, variable, ...) normalised global forcings (prefix + scenario).
+        Returns (1, time, variable, 1, ...).
+        """
+        if self._global_forcing_norm is None:
+            mean, std = 0.0, 1.0
+        else:
+            mean, std = self._global_forcing_norm
+            mean = np.asarray(mean, dtype=np.float64).reshape((1, 1, series.shape[2]) + (1,) * (series.ndim - 3))
+            std = np.asarray(std, dtype=np.float64).reshape((1, 1, series.shape[2]) + (1,) * (series.ndim - 3))
+        raw = np.asarray(series, dtype=np.float64) * std + mean
+        forcing = np.zeros_like(raw)
+        for v, name in enumerate(self.global_forcing_variables):
+            if name == "co2mass":
+                forcing[:, :, v] = EBM_CO2_COEFF * np.log(raw[:, :, v] / float(self.global_forcing_ebm["co2_pi"]))
+            elif name == "ch4global":
+                pi = float(self.global_forcing_ebm["ch4_pi"])
+                forcing[:, :, v] = EBM_CH4_COEFF * (np.sqrt(raw[:, :, v]) - np.sqrt(pi))
+        temp = ebm_surface_temperature(forcing, self.global_forcing_ebm)  # (1, time, variable, ...)
+        return temp[:, :, :, None]
+
     def _global_with_memory(self, scenario_global, full_prefix, global_lookback):
         """
         Thesis (opt-in): append the exponential forcing-memory channels to one scenario's global forcing.
@@ -2030,10 +2207,19 @@ class MultiScaleMultiscenarioDataset(ClimateDataset):
         i.e. exactly what the loader used before.
         """
         window_prefix = None if full_prefix is None else full_prefix[:, -global_lookback:]
-        if not self.global_memory_years:
+        if not self.global_memory_years and not self.global_forcing_ebm:
             return scenario_global, window_prefix
         series = scenario_global if full_prefix is None else np.concatenate([full_prefix, scenario_global], axis=1)
-        aug = np.concatenate([series, exponential_memory(series, self.global_memory_years)], axis=2)
+        n_var = series.shape[2]
+        extra = []  # each (1, time, variable, k_i, ...); concatenated per variable so the layout stays variable-major
+        if self.global_memory_years:
+            mem = exponential_memory(series, self.global_memory_years)
+            extra.append(mem.reshape(series.shape[:2] + (n_var, len(self.global_memory_years)) + series.shape[3:]))
+        if self.global_forcing_ebm:
+            extra.append(self._ebm_channels(series))
+        extra = np.concatenate(extra, axis=3)
+        extra = extra.reshape(series.shape[:2] + (n_var * extra.shape[3],) + series.shape[3:]).astype("float32")
+        aug = np.concatenate([series, extra], axis=2)
         n_prefix = 0 if full_prefix is None else full_prefix.shape[1]
         scenario_aug = aug[:, n_prefix:]
         window_prefix_aug = None if full_prefix is None else aug[:, max(0, n_prefix - global_lookback) : n_prefix]

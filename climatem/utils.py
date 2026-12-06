@@ -220,6 +220,22 @@ def parse_args():
         "month, for the whole rollout (output folder gets the suffix _frozenaer)",
     )
     parser.add_argument(
+        "--spatial-forcings-npz",
+        type=str,
+        default=None,
+        help="rollout_bf.py only: take the spatial forcing maps (BC, SO2) of every step from the gt_all_y_*.npz of "
+        "another rollout instead of the scenario's own (output folder gets the suffix _aerswap)",
+    )
+    parser.add_argument(
+        "--custom-scenario-npz",
+        type=str,
+        default=None,
+        help="rollout_bf.py only: run a fully prescribed scenario. The npz holds a string 'label' and any of all_y, "
+        "all_co2, all_ch4, all_aerosols, all_so2 (same shapes as the gt_all_y_*.npz a rollout saves) and optionally "
+        "x_start (the start state). Everything given replaces the loaded scenario's own; output folder and gt npz "
+        "are named custom-<label>",
+    )
+    parser.add_argument(
         "--config-path",
         type=str,
         default="configs/param_file.json",
