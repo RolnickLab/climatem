@@ -21,6 +21,10 @@ import numpy as np  # noqa: E402
 import xarray as xr  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 
+# optional: --suffix=_name appends to every output file name, --colors=#hex,#hex,... sets one colour per group
+SUFFIX = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--suffix=")), "")
+COLORS = next((a.split("=", 1)[1].split(",") for a in sys.argv if a.startswith("--colors=")), None)
+sys.argv = [a for a in sys.argv if not a.startswith(("--suffix=", "--colors="))]
 X = Path(__file__).parent
 R = X / "rollouts_aerosol_only"
 MEM = ["r1i1p1f1", "r2i1p1f1", "r3i1p1f1"]
@@ -43,7 +47,7 @@ print("NorESM2-LM hist-aer, global mean relative to 1850-1900 (K):")
 for name, v in list(zip(MEM, members)) + [("mean of 3", truth)]:
     print(f"  {name:10s}: 1929-48 {v[early].mean():+.2f}  1970-89 {v[mid].mean():+.2f}  1995-2014 {v[late].mean():+.2f}")
 
-COLS = ["#AA3377", "#0072B2", "#009E73"]
+COLS = COLORS or ["#AA3377", "#0072B2", "#009E73", "#D55E00", "#E69F00"]
 groups = []
 for arg in sys.argv[2:]:
     label, spec = arg.split("=")
@@ -79,6 +83,6 @@ handles = [
 ]
 fig.legend(handles=handles, loc="upper center", ncol=3, frameon=False, fontsize=11)
 fig.tight_layout(rect=(0, 0, 1, 0.92))
-fig.savefig(X / "aerosol_only_effect.png", facecolor="white")
-(X / "aerosol_only_numbers.csv").write_text("\n".join(rows) + "\n")
-print("wrote", X / "aerosol_only_effect.png")
+fig.savefig(X / f"aerosol_only_effect{SUFFIX}.png", facecolor="white")
+(X / f"aerosol_only_numbers{SUFFIX}.csv").write_text("\n".join(rows) + "\n")
+print("wrote", X / f"aerosol_only_effect{SUFFIX}.png")

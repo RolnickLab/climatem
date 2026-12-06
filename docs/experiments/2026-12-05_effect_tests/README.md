@@ -168,3 +168,100 @@ Reading:
   NorESM's cooling reached (seed mean) globe 0.43, land 0.41, ocean 0.44, Arctic 0.13, Europe and North America
   0.57, South and East Asia 0.51. Same picture as the other two training sets: right direction, follows NorESM
   until about 1970, then stops.
+
+## Added 2026-12-06 (evening): models that also get the ocean response to aerosols
+
+Question: does the cooling from aerosols alone keep growing after 1980, as in NorESM, once the model is told how a
+slow ocean would have answered the aerosol history?
+
+What was added (`data_params.spatial_forcing_ebm: true`, off by default): two numbers per month, the FaIR 3-layer
+ocean surface response to the global mean of the black-carbon map and of the SO2 map (each minus its 1850 value),
+scaled so that 1 is the mean of 1995-2014. The model adds `strength x number` to the global latent z2; the two
+strengths are learned and start at 0. Assumption made here: the aerosol effect on the energy balance is proportional
+to the global-mean input.
+
+Six trainings (jobs 12081881-86, 120000 iterations, seeds 1, 3, 4): the two training sets from before, each with the
+new input. Because the tests change the maps, the two numbers were recomputed for every test
+(`build_scenarios_aerosol_memory.py`; its rebuilt ssp370 input equals the loader's to 2.4e-7).
+
+Learned strengths (black carbon | SO2), seeds 1 / 3 / 4: with both new runs +0.02 / +0.04 / +0.04 | -0.08 / -0.09 /
+-0.11; with the greenhouse-gas-only run +0.02 / +0.05 / +0.05 | -0.07 / -0.11 / -0.12. So black carbon warms and SO2
+cools in all six models.
+
+| test | NorESM2-LM | both new runs | both new runs + aerosol input | greenhouse-gas-only run | greenhouse-gas-only run + aerosol input |
+|---|---|---|---|---|---|
+| aerosols alone, 1970-89 (K) | -0.62 | -0.59 / -0.45 / -0.42 | -0.58 / -0.48 / -0.59 | -0.32 / -0.51 / -0.41 | -0.43 / -0.42 / -0.49 |
+| aerosols alone, 1995-2014 (K) | -0.78 | -0.54 / -0.43 / -0.35 | -0.55 / -0.48 / -0.53 | -0.25 / -0.45 / -0.31 | -0.38 / -0.34 / -0.36 |
+| cleaner air, 2041-54 (K) | +0.24 | +0.05 / +0.07 / +0.13 | +0.08 / +0.23 / +0.21 | -0.08 / +0.12 / -0.18 | +0.03 / +0.08 / -0.09 |
+| 4xCO2, years 11-50 (K) | 3.17 | 2.90 / 3.00 / 3.39 | 2.95 / 3.26 / 3.55 | 2.99 / 2.90 / 2.74 | 2.94 / 2.92 / 2.53 |
+| 4xCO2, years 51-85 (K) | 3.51 | 3.02 / 3.15 / 3.57 | 3.05 / 3.43 / 3.74 | 3.15 / 3.05 / 3.01 | 3.10 / 3.07 / 2.74 |
+| ssp370 rise 2015-24 to 2090-99 (K) | 2.10 | 1.90 / 2.19 / 2.60 | 1.92 / 2.34 / 2.97 | 2.44 / 1.94 / 3.12 | 2.64 / 2.01 / 2.77 |
+| same with the maps held at 2015 (K) | - | 1.93 / 1.87 / 2.30 | 1.94 / 2.01 / 2.49 | 1.90 / 1.66 / 2.20 | 1.95 / 1.67 / 1.49 |
+
+What it shows:
+- The cooling from aerosols alone still stops after about 1980 in all six new models. The new input does not fix it.
+- The reason is visible in the input itself: the SO2 number is 0.77 in the 1960s, 1.03 in the 1970s, 1.14 in the
+  1980s and about 1.0 afterwards, so it carries no further cooling after 1980. The black-carbon number keeps rising
+  (0.51 in the 1970s, 1.19 in 2010-14) and its learned strength is a warming one. NorESM cools by a further 0.16 K
+  between 1970-89 and 1995-2014 although the global-mean SO2 input no longer rises, so in NorESM the later cooling
+  does not come from the global amount of SO2 with a delay.
+- Cleaner air: with both new runs plus the new input, two of three seeds reach NorESM's warming (+0.23, +0.21 against
+  +0.24); before, none did. With the greenhouse-gas-only run the warming stays near zero. The year-to-year spread
+  of this difference is about 0.08 K, so changes of 0.1 K between single seeds are not safe to read.
+- 4xCO2 and ssp370 are about as before; seed 4 gets worse in both groups on one of the two tests.
+- Control rollouts with the 1850 maps sit at -0.19 and -0.17 K in 1995-2014 for seeds 1 and 3 of the
+  greenhouse-gas-only group with the new input (all other models within 0.07 K of zero). The effect numbers above
+  are differences to that control, so they are not shifted by it.
+
+Figures: `aerosol_only_effect_aerosol_input.png`, `cleaner_air_effect_aerosol_input.png`,
+`pattern_aerosol_only_aerosol_input.png` (scripts called with `--suffix=_aerosol_input`). Rollout means:
+`rollouts_aerosol_only/gmst_{sfaer,ghgaer}_s{n}_{aer,ctrl}.npz`, `rollouts_cleaner_air/gmst_{sfaer,ghgaer}_s{n}_swap.npz`,
+`../2026-12-04_single_forcing_runs/rollouts_aerosol_memory/`.
+
+By region (`pattern_aerosol_only_aerosol_input.png`, numbers in `pattern_aerosol_only_numbers_aerosol_input.csv`),
+share of NorESM's cooling that the seed mean reaches in 1995-2014, without -> with the new input:
+both new runs: globe 0.56 -> 0.66, land 0.52 -> 0.62, ocean 0.59 -> 0.69, Arctic 0.20 -> 0.33, Europe and North
+America 0.58 -> 0.70, South and East Asia 0.65 -> 0.69; greenhouse-gas-only run: globe 0.43 -> 0.46, Arctic
+0.13 -> 0.24, Europe and North America 0.57 -> 0.60. The new input adds a little cooling everywhere, as expected
+from one global number, and does not change the shape of the error: the model still cools too little north of
+30N. Change from 1970-89 to 1995-2014 over Europe and North America: NorESM +0.03 K, models +0.34 to +0.41 K with
+or without the new input, so the models still warm back there while NorESM does not.
+
+## an1: does a region stay cold in NorESM after the SO2 above it has gone down?
+
+`region_so2_vs_cooling.py` -> `region_so2_vs_cooling.png`, `region_so2_vs_cooling.csv`. Same test as above (only
+the aerosols change). For each region: the SO2 the model reads above it (change since 1850, 1 = its highest 5-year
+mean), NorESM's temperature change (hist-aer, 3 members) and the model's (trained with both new runs and the ocean
+response to aerosols, seeds 1 / 3 / 4).
+
+| region | SO2, 1970-89 -> 1995-2014 | NorESM2-LM (K) | model, seeds 1 / 3 / 4 (K) |
+|---|---|---|---|
+| Europe and North America, land | 0.93 -> 0.35 | -1.60 -> -1.57 | -1.64 -> -1.33, -1.46 -> -0.91, -1.30 -> -1.06 |
+| South and East Asia, land | 0.36 -> 0.82 | -1.27 -> -1.46 | -1.18 -> -1.06, -1.01 -> -0.93, -1.11 -> -1.01 |
+| whole globe | 0.97 -> 0.83 | -0.62 -> -0.78 | -0.58 -> -0.55, -0.48 -> -0.48, -0.59 -> -0.52 |
+
+Answer: yes. Over Europe and North America SO2 falls to about a third of its highest value and NorESM stays as cold
+as before (+0.03 K); the model warms back by 0.24 to 0.55 K. Over South and East Asia SO2 more than doubles and
+NorESM cools by a further 0.19 K; the model does not cool further (+0.08 to +0.11 K). So in NorESM a region's
+temperature does not simply follow the SO2 above it, and the model loses cooling where SO2 falls without gaining
+any where it rises. Why NorESM behaves this way is not tested here.
+
+## ao3: does the ocean next to Europe and North America stay cold in NorESM?
+
+`region_so2_vs_cooling.py --regions=ocean` -> `region_so2_vs_cooling_ocean.png/.csv`. Same test and same model as
+in an1; the land of Europe and North America next to the ocean at the same latitudes.
+
+| region | SO2, 1970-89 -> 1995-2014 | NorESM2-LM (K) | model, seeds 1 / 3 / 4 (K) |
+|---|---|---|---|
+| Europe and North America, land, 30-65N | 0.93 -> 0.35 | -1.60 -> -1.57 | -1.64 -> -1.33, -1.46 -> -0.91, -1.30 -> -1.06 |
+| ocean, 30-65N | 0.98 -> 0.82 | -1.00 -> -1.06 | -0.79 -> -0.64, -0.70 -> -0.55, -0.66 -> -0.50 |
+| ocean, 0-65N | 0.86 -> 0.91 | -0.94 -> -1.08 | -0.75 -> -0.66, -0.65 -> -0.62, -0.71 -> -0.59 |
+
+Answer: yes. In NorESM the ocean at 30-65N is 1.0 K colder than in 1850-1900 from the 1970s on and stays there
+(-1.06 K in 1995-2014). The SO2 above that ocean has fallen only a little (to 0.82 of its highest value), much less
+than above the land (0.35). So the land of Europe and North America stays cold next to an ocean that stays cold.
+This fits the idea that the ocean keeps the land cold; it does not prove it, because NorESM offers no run in
+which only the land's SO2 changes.
+Two things about the model: over this ocean it reaches only 0.7 K of cooling at its coldest (NorESM 1.0 K), so it
+cools the northern ocean too little from the 1970s on, not only after 1980; and it warms the ocean back by 0.15 K
+in all three seeds while NorESM's ocean does not warm back.

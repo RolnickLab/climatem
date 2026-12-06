@@ -29,6 +29,10 @@ from shapely.prepared import prep  # noqa: E402
 
 from climatem.data_loader.healpix_remapping import remap_reg_to_healpix  # noqa: E402
 
+# optional: --suffix=_name appends to every output file name, --colors=#hex,#hex,... sets one colour per group
+SUFFIX = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--suffix=")), "")
+COLORS = next((a.split("=", 1)[1].split(",") for a in sys.argv if a.startswith("--colors=")), None)
+sys.argv = [a for a in sys.argv if not a.startswith(("--suffix=", "--colors="))]
 root, stats_file, cmip_root, out = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4])
 GROUPS = {}
 for arg in sys.argv[5:]:
@@ -119,7 +123,7 @@ for p in PERIODS:
     for (label, s), maps in runs.items():
         c = np.corrcoef(maps[p], truth[p])[0, 1]
         rows.append([p, label, s, f"{c:.2f}"] + [f"{maps[p][r].mean():.2f}" for r in REGIONS.values()])
-with open(out / "pattern_aerosol_only_numbers.csv", "w", newline="") as f:
+with open(out / f"pattern_aerosol_only_numbers{SUFFIX}.csv", "w", newline="") as f:
     csv.writer(f).writerows(rows)
 for r in rows:
     print(" | ".join(str(x) for x in r))
@@ -136,7 +140,7 @@ print("  NorESM2-LM mean of 3     " + "  ".join(f"{k.split(' (')[0].split(',')[0
 for g, (_, seeds) in GROUPS.items():
     gm = np.mean([runs[(g, s)][last] - runs[(g, s)][first] for s in seeds], 0)
     print(f"  {g:24s} " + "  ".join(f"{k.split(' (')[0].split(',')[0]} {gm[r].mean():+.2f}" for k, r in REGIONS.items()))
-np.savez(out / "pattern_aerosol_only_maps.npz", lat=lat, lon=lon, land=land,
+np.savez(out / f"pattern_aerosol_only_maps{SUFFIX}.npz", lat=lat, lon=lon, land=land,
          **{f"NorESM|{p}": truth[p] for p in PERIODS},
          **{f"{label}|{s}|{p}": maps[p] for (label, s), maps in runs.items() for p in PERIODS})
 
@@ -171,7 +175,7 @@ ax = fig.add_subplot(2, ncol, ncol + 1)
 edges = np.linspace(-90, 90, 19)
 mid = 0.5 * (edges[:-1] + edges[1:])
 zonal = lambda m: np.array([m[(lat >= a) & (lat < b)].mean() for a, b in zip(edges[:-1], edges[1:])])  # noqa: E731
-COLS = ["#AA3377", "#0072B2", "#009E73", "#D55E00"]
+COLS = COLORS or ["#AA3377", "#0072B2", "#009E73", "#D55E00", "#E69F00"]
 zm = np.array([zonal(nor[f"{m}|{P}"]) for m in MEM])
 ax.fill_betweenx(mid, zm.min(0), zm.max(0), color="#bbbbbb", alpha=0.6, lw=0, label="NorESM2-LM, range of 3 members")
 ax.plot(zonal(truth[P]), mid, color="black", lw=3.2, label="NorESM2-LM, mean of 3 members")
@@ -187,5 +191,5 @@ for sp in ("top", "right"):
     ax.spines[sp].set_visible(False)
 ax.legend(frameon=False, fontsize=9, loc="lower left", bbox_to_anchor=(-0.02, 1.01))
 ax.set_position([0.2 / ncol, 0.09, 0.62 / ncol, 0.36])
-fig.savefig(out / "pattern_aerosol_only.png", facecolor="white")
-print("wrote", out / "pattern_aerosol_only.png")
+fig.savefig(out / f"pattern_aerosol_only{SUFFIX}.png", facecolor="white")
+print("wrote", out / f"pattern_aerosol_only{SUFFIX}.png")

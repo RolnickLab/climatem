@@ -13,6 +13,10 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
+# optional: --suffix=_name appends to every output file name, --colors=#hex,#hex,... sets one colour per group
+SUFFIX = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--suffix=")), "")
+COLORS = next((a.split("=", 1)[1].split(",") for a in sys.argv if a.startswith("--colors=")), None)
+sys.argv = [a for a in sys.argv if not a.startswith(("--suffix=", "--colors="))]
 X = Path(__file__).parent
 SWAP = X / "rollouts_cleaner_air"
 t = np.load(X / "noresm_cleaner_air.npz")
@@ -24,7 +28,7 @@ pairs = [t[f"low_{a}"] - t[f"ssp370_{b}"] for a in MEM for b in MEM]
 late, mid, early = slice(26, 40), slice(16, 26), slice(0, 6)  # 2041-54, 2031-40, 2015-20
 print(f"NorESM2-LM, 3-member mean: 2031-40 {truth[mid].mean():+.2f}  2041-54 {truth[late].mean():+.2f} "
       f"(pairings {min(p[late].mean() for p in pairs):+.2f}..{max(p[late].mean() for p in pairs):+.2f})")
-COLS = ["#AA3377", "#0072B2", "#009E73"]
+COLS = COLORS or ["#AA3377", "#0072B2", "#009E73", "#D55E00", "#E69F00"]
 groups = []
 for arg in sys.argv[1:]:
     label, spec = arg.split("=")
@@ -58,5 +62,5 @@ handles = [Line2D([], [], color="black", lw=3.2, label="NorESM2-LM, mean of 3 me
            Line2D([], [], color="#555555", lw=2.4, label="model, one line per seed")]
 fig.legend(handles=handles, loc="upper center", ncol=3, frameon=False, fontsize=12)
 fig.tight_layout(rect=(0, 0, 1, 0.92))
-fig.savefig(X / "cleaner_air_effect.png", facecolor="white")
-print("wrote", X / "cleaner_air_effect.png")
+fig.savefig(X / f"cleaner_air_effect{SUFFIX}.png", facecolor="white")
+print("wrote", X / f"cleaner_air_effect{SUFFIX}.png")

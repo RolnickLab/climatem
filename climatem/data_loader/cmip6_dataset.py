@@ -1233,6 +1233,23 @@ def ebm_surface_temperature(forcing, params, months_per_year=12):
     return out.astype("float32")
 
 
+def aerosol_ebm_channels(carriers, baseline, unit, params, months_per_year=12):
+    """
+    Thesis (opt-in): surface temperature of the 3-layer ocean model driven by the global-mean aerosol inputs.
+
+    carriers : (n, time, n_aer) global mean of the normalised aerosol maps, monthly, starting in January.
+    baseline : (months_per_year, n_aer) the 1850 value of each calendar month; the forcing is carriers - baseline.
+    unit : (n_aer,) divides the result, so that 1 = the mean response over the last 20 years of historical.
+    Returns (n, time, n_aer) float32.  The sign and size of the effect are left to the model (one learned strength
+    per aerosol input); this function only supplies the timing.
+    """
+    carriers = np.asarray(carriers, dtype=np.float64)
+    month = np.arange(carriers.shape[1]) % months_per_year
+    forcing = carriers - np.asarray(baseline, dtype=np.float64)[month][None]
+    temp = ebm_surface_temperature(forcing, params, months_per_year).astype(np.float64)
+    return (temp / np.asarray(unit, dtype=np.float64).reshape(1, 1, -1)).astype("float32")
+
+
 class MultiScaleMultiscenarioDataset(ClimateDataset):
 
     def __init__(
@@ -1264,6 +1281,7 @@ class MultiScaleMultiscenarioDataset(ClimateDataset):
         global_forcing_ebm: Optional[
             dict
         ] = None,  # thesis opt-in: 3-layer ocean response channel (ebm_surface_temperature)
+        spatial_forcing_ebm: bool = False,  # thesis opt-in: ocean-response channel of the aerosol maps' global mean
         extra_train_runs: Optional[List[dict]] = None,  # thesis opt-in: extra training runs, see _load_extra_run
         extra_train_data_dir: Optional[str] = None,  # thesis opt-in: CMIP6 root of those runs; None = data_dir
         *args,
@@ -1278,6 +1296,8 @@ class MultiScaleMultiscenarioDataset(ClimateDataset):
         self._global_forcing_norm = None  # (mean, std) of the global forcings, set once the statistics are known
         if self.global_forcing_ebm and global_forcing_log:
             raise ValueError("global_forcing_ebm needs the raw global forcings (global_forcing_log must be empty)")
+        self.spatial_forcing_ebm = bool(spatial_forcing_ebm)
+        self.aerosol_ebm = None  # filled by _attach_aerosol_carriers
         # thesis (opt-in): natural log of these global forcings before normalisation (statistics file gets a suffix).
         self.global_forcing_log = list(global_forcing_log) if global_forcing_log else []
         # SSP scenarios only. Historical is loaded separately and used as
@@ -1623,6 +1643,8 @@ class MultiScaleMultiscenarioDataset(ClimateDataset):
             self.norm_global_forcing_data_ssp = global_forcing_data_ssp.astype("float32")
             self.norm_target_data_ssp = target_data_ssp.astype("float32")
 
+        self._attach_aerosol_carriers(stats_fname)  # thesis opt-in: does nothing unless spatial_forcing_ebm
+
         # thesis (opt-in): extra training runs (e.g. single-forcing experiments), each one more training scenario.
         # Without extra_train_runs this list is empty and nothing changes.
         self.extra_runs = self._load_extra_runs(
@@ -1641,6 +1663,57 @@ class MultiScaleMultiscenarioDataset(ClimateDataset):
             # both exist only when seasonality removal / global normalisation is on; None otherwise
             season_stats=locals().get("remove_season_stats"),
             stats=locals().get("stats"),
+        )
+
+    @staticmethod
+    def _with_carriers(global_forcing, spatial_forcing):
+        """Append the pixel mean of each aerosol map as extra variables: (n, T, v, 1) + (n, T, a, npix) -> (n, T, v + a,
+        1)."""
+        carriers = np.asarray(spatial_forcing, dtype=np.float64).mean(axis=-1)[..., None]
+        return np.concatenate([global_forcing, carriers.astype(global_forcing.dtype)], axis=2)
+
+    def _attach_aerosol_carriers(self, stats_fname):
+        """
+        Thesis (opt-in, spatial_forcing_ebm): prepare the ocean-response channel of the aerosols.
+
+        The global mean of each normalised aerosol map (equal-area pixels) is appended to the global forcing arrays
+        as extra variables ("carriers"), so that it follows the same prefix and scenario handling as CO2 and CH4.
+        ``_global_with_memory`` turns the carriers into one extra channel per gas block and removes them again, so
+        nothing downstream sees more than the usual global variables.  The 1850 baseline (per calendar month), the
+        scaling and the historical series come from historical only; they are written next to the statistics file
+        in training and read from there for tests, where the historical maps are not loaded.
+        """
+        if not self.spatial_forcing_ebm:
+            return
+        if not self.global_forcing_ebm:
+            raise ValueError("spatial_forcing_ebm needs global_forcing_ebm (it supplies the ocean model parameters)")
+        if not self.map_to_healpix:
+            raise ValueError("spatial_forcing_ebm needs equal-area pixels (map_to_healpix)")
+        if self.norm_global_forcing_data_ssp.shape[2] != self.norm_spatial_forcing_data_ssp.shape[2]:
+            raise ValueError("spatial_forcing_ebm needs as many aerosol maps as global forcings (one channel each)")
+        fname = stats_fname.replace("_statistics", "_aerosol_ebm")
+        if self.mode in ["train", "train+val"]:
+            hist = np.asarray(self.norm_spatial_forcing_data_hist, dtype=np.float64).mean(axis=-1)  # (1, T, n_aer)
+            baseline = hist[0, : self.seq_len]  # (12, n_aer): the first year of historical, month by month
+            response = aerosol_ebm_channels(hist, baseline, np.ones(hist.shape[2]), self.global_forcing_ebm)
+            unit = response[0, -20 * self.seq_len :].mean(axis=0)  # mean of the last 20 years of historical
+            self.aerosol_ebm = {"hist": hist.astype("float32"), "baseline": baseline, "unit": unit}
+            self.write_dataset_statistics(fname, self.aerosol_ebm)
+        else:
+            self.aerosol_ebm = self.load_dataset_statistics(fname, mode=self.mode, mips="cmip")
+        print(
+            f"AEROSOL ocean-response channel: baseline (annual mean) {self.aerosol_ebm['baseline'].mean(0)}, "
+            f"unit {self.aerosol_ebm['unit']}"
+        )
+        self.norm_global_forcing_data_hist = np.concatenate(
+            [
+                self.norm_global_forcing_data_hist,
+                self.aerosol_ebm["hist"][..., None].astype(self.norm_global_forcing_data_hist.dtype),
+            ],
+            axis=2,
+        )
+        self.norm_global_forcing_data_ssp = self._with_carriers(
+            self.norm_global_forcing_data_ssp, self.norm_spatial_forcing_data_ssp
         )
 
     def _load_extra_runs(
@@ -1720,6 +1793,8 @@ class MultiScaleMultiscenarioDataset(ClimateDataset):
             spatial_forcing, _ = self._apply_normalization(spatial_forcing, stats["spatial_forcing"])
             raw_global, _ = self._apply_normalization(raw_global, stats["global_forcing"])
             target, _ = self._apply_normalization(target, stats["target"])
+        if self.spatial_forcing_ebm:
+            raw_global = self._with_carriers(raw_global, spatial_forcing)
         print(f"EXTRA training run {run['name']}: {target.shape[1]} months, prefix={run.get('prefix')}")
         return {
             "name": run["name"],
@@ -2210,6 +2285,11 @@ class MultiScaleMultiscenarioDataset(ClimateDataset):
         if not self.global_memory_years and not self.global_forcing_ebm:
             return scenario_global, window_prefix
         series = scenario_global if full_prefix is None else np.concatenate([full_prefix, scenario_global], axis=1)
+        carriers = None
+        if self.spatial_forcing_ebm:
+            # the last variables are the aerosol carriers (see _attach_aerosol_carriers): take them off again
+            n_aer = len(self.aerosol_ebm["unit"])
+            carriers, series = series[:, :, -n_aer:], series[:, :, :-n_aer]
         n_var = series.shape[2]
         extra = []  # each (1, time, variable, k_i, ...); concatenated per variable so the layout stays variable-major
         if self.global_memory_years:
@@ -2217,6 +2297,15 @@ class MultiScaleMultiscenarioDataset(ClimateDataset):
             extra.append(mem.reshape(series.shape[:2] + (n_var, len(self.global_memory_years)) + series.shape[3:]))
         if self.global_forcing_ebm:
             extra.append(self._ebm_channels(series))
+        if carriers is not None:
+            # one channel per gas block: the i-th block carries the ocean response of the i-th aerosol map
+            aer = aerosol_ebm_channels(
+                carriers.reshape(carriers.shape[:3]),
+                self.aerosol_ebm["baseline"],
+                self.aerosol_ebm["unit"],
+                self.global_forcing_ebm,
+            )
+            extra.append(aer.reshape(aer.shape + (1,) * (series.ndim - 2)))
         extra = np.concatenate(extra, axis=3)
         extra = extra.reshape(series.shape[:2] + (n_var * extra.shape[3],) + series.shape[3:]).astype("float32")
         aug = np.concatenate([series, extra], axis=2)

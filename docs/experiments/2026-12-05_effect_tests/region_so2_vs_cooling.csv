@@ -1,0 +1,19 @@
+region,quantity,1970-89,1995-2014,change
+"Europe and North America (land, 30-65N)",SO2 above the region (1 = highest 5-year mean),0.93,0.35,-0.58
+"Europe and North America (land, 30-65N)",NorESM2-LM temperature change (K),-1.60,-1.57,+0.03
+"Europe and North America (land, 30-65N)","model with both new runs and the ocean response to aerosols, seed 1, temperature change (K)",-1.64,-1.33,+0.31
+"Europe and North America (land, 30-65N)","model with both new runs and the ocean response to aerosols, seed 3, temperature change (K)",-1.46,-0.91,+0.55
+"Europe and North America (land, 30-65N)","model with both new runs and the ocean response to aerosols, seed 4, temperature change (K)",-1.30,-1.06,+0.24
+"Europe and North America (land, 30-65N)",year with the most SO2,1975,,
+"South and East Asia (land, 5-45N)",SO2 above the region (1 = highest 5-year mean),0.36,0.82,+0.46
+"South and East Asia (land, 5-45N)",NorESM2-LM temperature change (K),-1.27,-1.46,-0.19
+"South and East Asia (land, 5-45N)","model with both new runs and the ocean response to aerosols, seed 1, temperature change (K)",-1.18,-1.06,+0.11
+"South and East Asia (land, 5-45N)","model with both new runs and the ocean response to aerosols, seed 3, temperature change (K)",-1.01,-0.93,+0.08
+"South and East Asia (land, 5-45N)","model with both new runs and the ocean response to aerosols, seed 4, temperature change (K)",-1.11,-1.01,+0.10
+"South and East Asia (land, 5-45N)",year with the most SO2,2012,,
+whole globe,SO2 above the region (1 = highest 5-year mean),0.97,0.83,-0.14
+whole globe,NorESM2-LM temperature change (K),-0.62,-0.78,-0.16
+whole globe,"model with both new runs and the ocean response to aerosols, seed 1, temperature change (K)",-0.58,-0.55,+0.03
+whole globe,"model with both new runs and the ocean response to aerosols, seed 3, temperature change (K)",-0.48,-0.48,-0.00
+whole globe,"model with both new runs and the ocean response to aerosols, seed 4, temperature change (K)",-0.59,-0.52,+0.07
+whole globe,year with the most SO2,1980,,

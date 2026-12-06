@@ -14,11 +14,15 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 
+# optional: --suffix=_name appends to every output file name, --colors=#hex,#hex,... sets one colour per group
+SUFFIX = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--suffix=")), "")
+COLORS = next((a.split("=", 1)[1].split(",") for a in sys.argv if a.startswith("--colors=")), None)
+sys.argv = [a for a in sys.argv if not a.startswith(("--suffix=", "--colors="))]
 X = Path(__file__).parent
 R = X / "rollouts_aerosol_only"
 MEM = ["r1i1p1f1", "r2i1p1f1", "r3i1p1f1"]
 YEARS = np.arange(1929, 2015)
-COLS = ["#AA3377", "#0072B2", "#009E73"]
+COLS = COLORS or ["#AA3377", "#0072B2", "#009E73", "#D55E00", "#E69F00"]
 STYLES = ["-", (0, (1, 1.5)), (0, (6, 1.6, 1.2, 1.6))]
 P = "1995-2014"
 groups = []
@@ -30,7 +34,7 @@ for arg in sys.argv[1:]:
 t = np.load(X / "noresm_aerosol_only.npz")
 members = [t[m][79:] - t[m][:51].mean() for m in MEM]
 truth = np.mean(members, 0)
-maps = np.load(X / "pattern_aerosol_only_maps.npz")
+maps = np.load(X / f"pattern_aerosol_only_maps{SUFFIX}.npz")
 nor = np.load(X / "pattern_cache" / "noresm_hist_aer.npz")
 lat = maps["lat"]
 edges = np.linspace(-90, 90, 19)
@@ -78,5 +82,5 @@ handles = [
 ] + [Line2D([], [], color="#555555", lw=2.4, label="model, one line per seed (training set in the panel title)")]
 fig.legend(handles=handles, loc="upper center", ncol=len(handles), frameon=False, fontsize=12)
 fig.tight_layout(rect=(0, 0, 1, 0.93))
-fig.savefig(X / "aerosol_only_slide.png", facecolor="white")
-print("wrote", X / "aerosol_only_slide.png")
+fig.savefig(X / f"aerosol_only_slide{SUFFIX}.png", facecolor="white")
+print("wrote", X / f"aerosol_only_slide{SUFFIX}.png")

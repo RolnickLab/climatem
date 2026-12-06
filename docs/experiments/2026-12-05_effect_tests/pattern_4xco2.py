@@ -24,6 +24,10 @@ from shapely.geometry import Point  # noqa: E402
 from shapely.ops import unary_union  # noqa: E402
 from shapely.prepared import prep  # noqa: E402
 
+# optional: --suffix=_name appends to every output file name, --colors=#hex,#hex,... sets one colour per group
+SUFFIX = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--suffix=")), "")
+COLORS = next((a.split("=", 1)[1].split(",") for a in sys.argv if a.startswith("--colors=")), None)
+sys.argv = [a for a in sys.argv if not a.startswith(("--suffix=", "--colors="))]
 root, stats_file, out = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
 GROUPS = {}
 for arg in sys.argv[4:]:
@@ -87,7 +91,7 @@ for (label, s), pred in runs.items():
     r = np.corrcoef(pred, truth)[0, 1]
     rmse = np.sqrt(((pred - truth) ** 2).mean())
     rows.append([label, s, f"{r:.2f}", f"{rmse:.2f}"] + [f"{pred[m].mean():.2f}" for m in REGIONS.values()])
-with open(out / "pattern_4xco2_numbers.csv", "w", newline="") as f:
+with open(out / f"pattern_4xco2_numbers{SUFFIX}.csv", "w", newline="") as f:
     csv.writer(f).writerows([head] + rows)
 for r in [head] + rows:
     print(" | ".join(str(x) for x in r))
@@ -95,7 +99,7 @@ print("\nwarming relative to the run's own global mean (1 = same as the global m
 for name, pred in [(("NorESM2-LM", ""), truth)] + list(runs.items()):
     print(f"  {name[0]:24s} {name[1]!s:2s} " + "  ".join(f"{k.split(' (')[0]} {pred[m].mean() / pred.mean():.2f}"
                                                          for k, m in REGIONS.items() if k != "globe"))
-np.savez(out / "pattern_4xco2_maps.npz", truth=truth, lat=lat, lon=lon, land=land,
+np.savez(out / f"pattern_4xco2_maps{SUFFIX}.npz", truth=truth, lat=lat, lon=lon, land=land,
          **{f"{label}|{s}": p for (label, s), p in runs.items()})
 
 # ---- figure: NorESM and the seed mean of each group, then model minus NorESM, then the zonal means
@@ -129,7 +133,7 @@ ax = fig.add_subplot(2, ncol, ncol + 1)
 edges = np.linspace(-90, 90, 19)
 mid = 0.5 * (edges[:-1] + edges[1:])
 zonal = lambda m: np.array([m[(lat >= a) & (lat < b)].mean() for a, b in zip(edges[:-1], edges[1:])])  # noqa: E731
-COLS = ["#AA3377", "#0072B2", "#009E73", "#D55E00"]
+COLS = COLORS or ["#AA3377", "#0072B2", "#009E73", "#D55E00", "#E69F00"]
 ax.plot(zonal(truth), mid, color="black", lw=3.2, label="NorESM2-LM")
 for c, g in zip(COLS, labels):
     for s in GROUPS[g][1]:
@@ -142,5 +146,5 @@ for sp in ("top", "right"):
     ax.spines[sp].set_visible(False)
 ax.legend(frameon=False, fontsize=9, loc="lower left", bbox_to_anchor=(-0.02, 1.01))
 ax.set_position([0.2 / ncol, 0.09, 0.62 / ncol, 0.36])
-fig.savefig(out / "pattern_4xco2.png", facecolor="white")
-print("wrote", out / "pattern_4xco2.png")
+fig.savefig(out / f"pattern_4xco2{SUFFIX}.png", facecolor="white")
+print("wrote", out / f"pattern_4xco2{SUFFIX}.png")

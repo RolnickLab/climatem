@@ -882,6 +882,7 @@ class CausalClimateDataMultiScaleScenarioModule(ClimateDataModule):
             global_forcing_ebm=getattr(
                 self.hparams, "global_forcing_ebm", None
             ),  # thesis opt-in: ocean-response channel
+            spatial_forcing_ebm=getattr(self.hparams, "spatial_forcing_ebm", False),  # thesis opt-in
             # thesis opt-in: extra training runs (single-forcing experiments); never loaded for the test set
             extra_train_runs=getattr(self.hparams, "extra_train_runs", None) if mode != "test" else None,
             extra_train_data_dir=getattr(self.hparams, "extra_train_data_dir", None),
@@ -1074,7 +1075,8 @@ class CausalClimateDataMultiScaleScenarioModule(ClimateDataModule):
             global_response_mode=global_response_mode,
             # thesis opt-in: extra channels per global forcing = memory timescales (+1 for the ocean-response channel)
             n_global_memory=len(getattr(self.hparams, "global_memory_years", None) or [])
-            + (1 if getattr(self.hparams, "global_forcing_ebm", None) else 0),
+            + (1 if getattr(self.hparams, "global_forcing_ebm", None) else 0)
+            + (1 if getattr(self.hparams, "spatial_forcing_ebm", False) else 0),
             spatial_forcing_zero=getattr(self.hparams, "spatial_forcing_zero", False),  # thesis opt-in
         )
 

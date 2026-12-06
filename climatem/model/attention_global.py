@@ -84,6 +84,9 @@ class AttentionTransitionGlobal(nn.Module):
         # thesis (opt-in) "ebm": the last token of each gas is the ocean-response channel (K, from the loader); the next
         # z2 is head(attention over the z2 tokens only) + a * (ebm_CO2 + ebm_CH4). One learned strength a; the timing
         # comes from the 3-layer ocean model, the forcing shapes from Myhre et al. 1998.
+        # With an "aer" channel as well (data_params.spatial_forcing_ebm): the CO2 block carries the ocean response
+        # to the first aerosol map's global mean, the CH4 block that of the second; each gets its own learned
+        # strength, started at 0 (so the model starts as the one without the channel).
         if forcing_response not in ("free", "physics", "ebm"):
             raise ValueError(f"forcing_response must be 'free', 'physics' or 'ebm', got {forcing_response!r}")
         self.forcing_response = forcing_response
@@ -91,6 +94,14 @@ class AttentionTransitionGlobal(nn.Module):
             if "ebm" not in self.memory_labels:
                 raise ValueError("forcing_response='ebm' needs the 'ebm' channel (data_params.global_forcing_ebm)")
             self.forcing_scale = nn.Parameter(torch.full((d * d_z, 2), 0.5))  # only [:, 0] is used (one strength)
+            # position of the channels inside one gas block (the memory channels follow the lag values)
+            first_memory = self.n_forcing_lags - len(self.memory_labels)
+            self.ebm_index = first_memory + self.memory_labels.index("ebm")
+            self.aer_index = first_memory + self.memory_labels.index("aer") if "aer" in self.memory_labels else None
+            if self.aer_index is not None:
+                if not (self.use_co2 and self.use_ch4):
+                    raise ValueError("the 'aer' channel needs both the CO2 and the CH4 block")
+                self.aerosol_scale = nn.Parameter(torch.zeros(d * d_z, 2))  # one strength per aerosol map
         if forcing_response == "physics":
             if (self.use_co2 and not physics_co2) or (self.use_ch4 and not physics_ch4):
                 raise ValueError(
@@ -207,7 +218,11 @@ class AttentionTransitionGlobal(nn.Module):
         return self.head[out_idx](ctx)
 
     def _forward_ebm(self, logits, vals, out_idx, y_co2, y_ch4):
-        """Ocean-response term: a * (last CO2 token + last CH4 token), the loader's 3-layer ocean temperatures (K)."""
+        """
+        Ocean-response term: a * (CO2 ebm channel + CH4 ebm channel), the loader's 3-layer ocean temperatures (K).
+
+        With an "aer" channel also b1 * (aerosol channel of the CO2 block) + b2 * (aerosol channel of the CH4 block).
+        """
         b = logits.size(0)
         nz = self.n_z_tokens
         alpha_z = F.softmax(logits[:, :nz], dim=-1)
@@ -215,15 +230,19 @@ class AttentionTransitionGlobal(nn.Module):
         out = self.head[out_idx](ctx)
         term = torch.zeros(b, 1, device=logits.device, dtype=logits.dtype)
         alphas = [alpha_z]
-        for use, y in ((self.use_co2, y_co2), (self.use_ch4, y_ch4)):
+        aerosol = torch.zeros(b, 1, device=logits.device, dtype=logits.dtype)
+        for j, (use, y) in enumerate(((self.use_co2, y_co2), (self.use_ch4, y_ch4))):
             if not use:
                 continue
             tok = y.reshape(b, -1)
-            term = term + tok[:, -1:]
+            term = term + tok[:, self.ebm_index : self.ebm_index + 1]
             one_hot = torch.zeros(b, tok.size(1), device=logits.device, dtype=logits.dtype)
-            one_hot[:, -1] = 1.0
-            alphas.append(one_hot)  # readout: the gas groups read their ebm channel only
-        out = out + self.forcing_scale[out_idx, 0] * term
+            one_hot[:, self.ebm_index] = 1.0
+            if self.aer_index is not None:
+                aerosol = aerosol + self.aerosol_scale[out_idx, j] * tok[:, self.aer_index : self.aer_index + 1]
+                one_hot[:, self.aer_index] = 1.0
+            alphas.append(one_hot)  # readout: the gas groups read their ocean-response channels only
+        out = out + self.forcing_scale[out_idx, 0] * term + aerosol
         self._attn_batch[out_idx] = torch.cat(alphas, dim=-1).detach()
         if all(a is not None for a in self._attn_batch):
             self.last_attention = torch.stack(self._attn_batch, dim=1)

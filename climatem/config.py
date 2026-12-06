@@ -88,6 +88,10 @@ class dataParams:
         # surface temperature (K) that forcing alone would give; keys ocean_heat_capacity, ocean_heat_transfer,
         # deep_ocean_efficacy, co2_pi, ch4_pi. None = off (as before). Used with model_params.forcing_response="ebm".
         global_forcing_ebm: dict = None,
+        # thesis opt-in: one more channel per gas block holding the same ocean model's answer to the global mean of
+        # an aerosol map (CO2 block: first map, CH4 block: second map). False = off (as before). Needs
+        # global_forcing_ebm and model_params.forcing_response="ebm".
+        spatial_forcing_ebm: bool = False,
         x4_model: str = "NorESM2-MM",  # thesis: climate model of the abrupt-4xCO2 test block (Shan: NorESM2-MM)
         x4_data_dir: str = None,  # thesis: CMIP6 root holding that abrupt-4xCO2 run; None = climateset_data
         # thesis opt-in: extra training runs, e.g. [{"name": "hist-GHG+ssp245-GHG", "segments": [["DAMIP", "hist-GHG"],
@@ -136,6 +140,7 @@ class dataParams:
         self.global_forcing_log = list(global_forcing_log) if global_forcing_log else []
         self.spatial_forcing_zero = bool(spatial_forcing_zero)
         self.global_forcing_ebm = dict(global_forcing_ebm) if global_forcing_ebm else None
+        self.spatial_forcing_ebm = bool(spatial_forcing_ebm)
         self.x4_model = x4_model
         self.x4_data_dir = x4_data_dir
         self.extra_train_runs = list(extra_train_runs) if extra_train_runs else None

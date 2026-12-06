@@ -154,6 +154,7 @@ def main(
             global_memory_years=getattr(data_params, "global_memory_years", None),  # thesis opt-in: memory channels
             global_forcing_log=getattr(data_params, "global_forcing_log", None),  # thesis opt-in: log of co2mass etc.
             global_forcing_ebm=getattr(data_params, "global_forcing_ebm", None),  # thesis opt-in: ocean response
+            spatial_forcing_ebm=getattr(data_params, "spatial_forcing_ebm", False),  # thesis opt-in: aerosol response
             spatial_forcing_zero=getattr(data_params, "spatial_forcing_zero", False),  # thesis opt-in: no aerosol maps
         )
         savar_data_args=dict(            
@@ -310,6 +311,8 @@ def main(
                 memory_years = list(getattr(data_params, "global_memory_years", None) or [])
                 extra_labels = [f"mem{y:g}y" for y in memory_years] + (
                     ["ebm"] if getattr(data_params, "global_forcing_ebm", None) else []
+                ) + (
+                    ["aer"] if getattr(data_params, "spatial_forcing_ebm", False) else []
                 )  # thesis opt-in: channels after the 6 lag values
                 assert model_params.use_exogenous, "use_exogenous must be enabled to use raw forcings"
                 model = HierarchicalLatentTSDCD(
