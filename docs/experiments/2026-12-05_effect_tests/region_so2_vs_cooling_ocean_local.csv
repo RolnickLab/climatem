@@ -1,0 +1,19 @@
+region,quantity,1970-89,1995-2014,change
+"Europe and North America (land, 30-65N)",SO2 above the region (1 = highest 5-year mean),0.93,0.35,-0.58
+"Europe and North America (land, 30-65N)",NorESM2-LM temperature change (K),-1.60,-1.57,+0.03
+"Europe and North America (land, 30-65N)","model ocean response to aerosols sent to every local latent, seed 1, temperature change (K)",-1.41,-1.10,+0.30
+"Europe and North America (land, 30-65N)","model ocean response to aerosols sent to every local latent, seed 3, temperature change (K)",-1.41,-1.11,+0.31
+"Europe and North America (land, 30-65N)","model ocean response to aerosols sent to every local latent, seed 4, temperature change (K)",-1.33,-1.12,+0.21
+"Europe and North America (land, 30-65N)",year with the most SO2,1975,,
+ocean at the same latitudes (30-65N),SO2 above the region (1 = highest 5-year mean),0.98,0.82,-0.16
+ocean at the same latitudes (30-65N),NorESM2-LM temperature change (K),-1.00,-1.06,-0.07
+ocean at the same latitudes (30-65N),"model ocean response to aerosols sent to every local latent, seed 1, temperature change (K)",-0.70,-0.57,+0.13
+ocean at the same latitudes (30-65N),"model ocean response to aerosols sent to every local latent, seed 3, temperature change (K)",-0.73,-0.58,+0.14
+ocean at the same latitudes (30-65N),"model ocean response to aerosols sent to every local latent, seed 4, temperature change (K)",-0.60,-0.45,+0.14
+ocean at the same latitudes (30-65N),year with the most SO2,1979,,
+"northern ocean, tropics included (0-65N)",SO2 above the region (1 = highest 5-year mean),0.86,0.91,+0.06
+"northern ocean, tropics included (0-65N)",NorESM2-LM temperature change (K),-0.94,-1.08,-0.14
+"northern ocean, tropics included (0-65N)","model ocean response to aerosols sent to every local latent, seed 1, temperature change (K)",-0.63,-0.52,+0.11
+"northern ocean, tropics included (0-65N)","model ocean response to aerosols sent to every local latent, seed 3, temperature change (K)",-0.59,-0.56,+0.04
+"northern ocean, tropics included (0-65N)","model ocean response to aerosols sent to every local latent, seed 4, temperature change (K)",-0.56,-0.42,+0.14
+"northern ocean, tropics included (0-65N)",year with the most SO2,2008,,

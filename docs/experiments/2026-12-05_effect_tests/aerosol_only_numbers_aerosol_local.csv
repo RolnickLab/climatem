@@ -1,0 +1,10 @@
+set,seed,effect_1929_48,effect_1970_89,effect_1995_2014,level_with_1850_maps_1995_2014
+aerosol maps only,1,-0.207,-0.586,-0.538,-0.042
+aerosol maps only,3,-0.189,-0.454,-0.433,-0.070
+aerosol maps only,4,-0.232,-0.417,-0.347,0.022
++ ocean response to aerosols, sent to z2,1,-0.277,-0.581,-0.547,-0.058
++ ocean response to aerosols, sent to z2,3,-0.190,-0.478,-0.480,-0.014
++ ocean response to aerosols, sent to z2,4,-0.262,-0.593,-0.526,0.064
++ ocean response to aerosols, sent to every local latent,1,-0.151,-0.455,-0.396,0.004
++ ocean response to aerosols, sent to every local latent,3,-0.221,-0.374,-0.379,-0.114
++ ocean response to aerosols, sent to every local latent,4,-0.213,-0.428,-0.347,-0.078

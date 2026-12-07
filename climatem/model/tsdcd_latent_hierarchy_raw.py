@@ -233,6 +233,7 @@ class HierarchicalLatentTSDCD(nn.Module):
         forcing_memory_labels=None,  # thesis: labels of the memory channels, for the attention readout
         global_to_map: str = "none",  # thesis opt-in: "offset" adds w[pixel] * z2_t to the decoded map (w init 0)
         forcing_response: str = "free",  # thesis opt-in: "physics" = fixed log/sqrt forcing shape in the attention
+        aerosol_response_target: str = "global",  # thesis opt-in: "local" = aerosol ocean response to the local latents
         physics_co2=None,  # [norm mean, norm std, pre-industrial raw] of co2mass, needed for "physics"
         physics_ch4=None,  # same for ch4global
         **args,
@@ -430,6 +431,20 @@ class HierarchicalLatentTSDCD(nn.Module):
         self.global_to_map = global_to_map
         if global_to_map == "offset":
             self.global_map_w = nn.Parameter(torch.zeros(d, d_x))
+        # thesis (opt-in): the ocean response to the two aerosol maps' global means goes to every local latent with
+        # its own learned strength (started at 0, so the model starts as the one without it) instead of to z2
+        if aerosol_response_target not in ("global", "local"):
+            raise ValueError(f"aerosol_response_target must be 'global' or 'local', got {aerosol_response_target!r}")
+        self.aerosol_response_target = aerosol_response_target
+        self._aerosol_now = None  # (b, 2), set by transition_global for the transition() call that follows it
+        if aerosol_response_target == "local":
+            if global_transition != "attention" or forcing_response != "ebm":
+                raise ValueError(
+                    "aerosol_response_target='local' needs global_transition='attention' and " "forcing_response='ebm'"
+                )
+            if "aer" not in (forcing_memory_labels or []):
+                raise ValueError("aerosol_response_target='local' needs data_params.spatial_forcing_ebm")
+            self.local_aerosol_scale = nn.Parameter(torch.zeros(self.d, self.d_z, 2))
         # Global transition model, single latent: no mask, no parameter-sharing
         self.global_transition = global_transition
         use_gate = global_transition == "attention" and attention_gate
@@ -454,6 +469,7 @@ class HierarchicalLatentTSDCD(nn.Module):
                 n_forcing_lags=n_forcing_lags,
                 memory_labels=forcing_memory_labels,
                 forcing_response=forcing_response,
+                aerosol_target=aerosol_response_target,
                 physics_co2=physics_co2,
                 physics_ch4=physics_ch4,
             )
@@ -613,6 +629,8 @@ class HierarchicalLatentTSDCD(nn.Module):
             mu[:, i] = pz_params[:, :, 0]
             std[:, i] = torch.exp(0.5 * self.transition_model_global.logvar[i])
 
+        if self.aerosol_response_target == "local":
+            self._aerosol_now = self.transition_model_global.aerosol_channels(y_co2, y_ch4)
         return mu, std
 
     def transition(self, z, z_global, mask, y_aerosol=None, y_so2=None):
@@ -668,6 +686,14 @@ class HierarchicalLatentTSDCD(nn.Module):
             mu[:, i] = pz_params[:, :, 0]
             std[:, i] = torch.exp(0.5 * self.transition_model.logvar[i])
 
+        if self.aerosol_response_target == "local":
+            aer = self._aerosol_now  # the two ocean-response values of this month, from transition_global
+            if aer is None or aer.size(0) != b:
+                raise RuntimeError(
+                    "transition() needs transition_global() called just before with the same batch "
+                    "when aerosol_response_target='local'"
+                )
+            mu = mu + torch.einsum("bj,dkj->bdk", aer.to(mu.dtype), self.local_aerosol_scale)
         # print("This is giving us the pz_mu and pz_std that we use later.")
         return mu, std
 

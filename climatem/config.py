@@ -238,6 +238,9 @@ class modelParams:
         # thesis: "physics" = a*ln(CO2/PI) + b*(sqrt(CH4/PI)-1) inside the attention transition; "ebm" = a * (ocean
         # response channel of CO2 + of CH4, see data_params.global_forcing_ebm); "free" = as before
         forcing_response: str = "free",
+        # thesis: where the ocean response to the aerosols (data_params.spatial_forcing_ebm) enters. "global" = added
+        # to the global latent z2 (as before); "local" = added to every local latent with its own learned strength
+        aerosol_response_target: str = "global",
         physics_co2: List[
             float
         ] = None,  # thesis: [norm mean, norm std, pre-industrial raw co2mass]; needed for "physics"
@@ -286,6 +289,7 @@ class modelParams:
         self.attention_gate_anchor = attention_gate_anchor
         self.global_to_map = global_to_map
         self.forcing_response = forcing_response
+        self.aerosol_response_target = aerosol_response_target
         self.physics_co2 = list(physics_co2) if physics_co2 else None
         self.physics_ch4 = list(physics_ch4) if physics_ch4 else None
 

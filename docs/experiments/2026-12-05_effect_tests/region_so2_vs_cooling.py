@@ -36,8 +36,10 @@ from climatem.data_loader.healpix_remapping import remap_reg_to_healpix  # noqa:
 X = Path(__file__).parent
 # optional: --regions=ocean draws the land of Europe and North America next to the ocean at the same latitudes
 WHICH = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--regions=")), "land")
-sys.argv = [a for a in sys.argv if not a.startswith("--regions=")]
-OUT = "region_so2_vs_cooling" + ("" if WHICH == "land" else f"_{WHICH}")
+# optional: --suffix=_name is added to the output file names, so a second model does not overwrite the first
+SUFFIX = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--suffix=")), "")
+sys.argv = [a for a in sys.argv if not a.startswith(("--regions=", "--suffix="))]
+OUT = "region_so2_vs_cooling" + ("" if WHICH == "land" else f"_{WHICH}") + SUFFIX
 root, stats_file, cmip_root = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
 aer_file, ctrl_file = sys.argv[4], sys.argv[5]
 label, spec = sys.argv[6].split("=")

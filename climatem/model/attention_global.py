@@ -61,6 +61,7 @@ class AttentionTransitionGlobal(nn.Module):
         gate_anchor: bool = False,
         memory_labels: Optional[List[str]] = None,  # thesis: labels of the forcing-memory channels after the 6 lags
         forcing_response: str = "free",  # thesis opt-in: "physics" = fixed-shape forcing term (see class docstring)
+        aerosol_target: str = "global",  # thesis opt-in: "local" = the "aer" channels are not added to z2 here
         physics_co2: Optional[List[float]] = None,  # [norm mean, norm std, pre-industrial raw] of co2mass
         physics_ch4: Optional[List[float]] = None,  # [norm mean, norm std, pre-industrial raw] of ch4global
     ):
@@ -90,6 +91,10 @@ class AttentionTransitionGlobal(nn.Module):
         if forcing_response not in ("free", "physics", "ebm"):
             raise ValueError(f"forcing_response must be 'free', 'physics' or 'ebm', got {forcing_response!r}")
         self.forcing_response = forcing_response
+        if aerosol_target not in ("global", "local"):
+            raise ValueError(f"aerosol_target must be 'global' or 'local', got {aerosol_target!r}")
+        self.aerosol_target = aerosol_target
+        self.aer_index = None
         if forcing_response == "ebm":
             if "ebm" not in self.memory_labels:
                 raise ValueError("forcing_response='ebm' needs the 'ebm' channel (data_params.global_forcing_ebm)")
@@ -101,7 +106,10 @@ class AttentionTransitionGlobal(nn.Module):
             if self.aer_index is not None:
                 if not (self.use_co2 and self.use_ch4):
                     raise ValueError("the 'aer' channel needs both the CO2 and the CH4 block")
-                self.aerosol_scale = nn.Parameter(torch.zeros(d * d_z, 2))  # one strength per aerosol map
+                # with aerosol_target == "local" the model adds the channels to the local latents instead (see
+                # HierarchicalLatentTSDCD.transition), so no strength is created here and z2 does not get them
+                if aerosol_target == "global":
+                    self.aerosol_scale = nn.Parameter(torch.zeros(d * d_z, 2))  # one strength per aerosol map
         if forcing_response == "physics":
             if (self.use_co2 and not physics_co2) or (self.use_ch4 and not physics_ch4):
                 raise ValueError(
@@ -217,6 +225,13 @@ class AttentionTransitionGlobal(nn.Module):
             self.last_attention = torch.stack(self._attn_batch, dim=1)  # (b, n_out, T)
         return self.head[out_idx](ctx)
 
+    def aerosol_channels(self, y_co2, y_ch4):
+        """The two "aer" values of this month, (b, 2): ocean response to the first and to the second aerosol map."""
+        if self.aer_index is None:
+            raise ValueError("no 'aer' channel in the global forcings (data_params.spatial_forcing_ebm is off)")
+        b = y_co2.size(0)
+        return torch.stack([y.reshape(b, -1)[:, self.aer_index] for y in (y_co2, y_ch4)], dim=1)
+
     def _forward_ebm(self, logits, vals, out_idx, y_co2, y_ch4):
         """
         Ocean-response term: a * (CO2 ebm channel + CH4 ebm channel), the loader's 3-layer ocean temperatures (K).
@@ -238,7 +253,7 @@ class AttentionTransitionGlobal(nn.Module):
             term = term + tok[:, self.ebm_index : self.ebm_index + 1]
             one_hot = torch.zeros(b, tok.size(1), device=logits.device, dtype=logits.dtype)
             one_hot[:, self.ebm_index] = 1.0
-            if self.aer_index is not None:
+            if self.aer_index is not None and self.aerosol_target == "global":
                 aerosol = aerosol + self.aerosol_scale[out_idx, j] * tok[:, self.aer_index : self.aer_index + 1]
                 one_hot[:, self.aer_index] = 1.0
             alphas.append(one_hot)  # readout: the gas groups read their ocean-response channels only

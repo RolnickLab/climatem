@@ -265,3 +265,164 @@ which only the land's SO2 changes.
 Two things about the model: over this ocean it reaches only 0.7 K of cooling at its coldest (NorESM 1.0 K), so it
 cools the northern ocean too little from the 1970s on, not only after 1980; and it warms the ocean back by 0.15 K
 in all three seeds while NorESM's ocean does not warm back.
+
+## aq2: would an ocean input per hemisphere help, and what would it change in the model?
+
+Rough check without training: `fit_slow_inputs.py`. For each region NorESM's aerosol-only temperature change
+1930-2014 is fitted with (a) the SO2 above the region alone, (b) that plus the 3-layer ocean response to the
+global SO2, (c) that plus the ocean response to the SO2 of the region's own hemisphere. "error" is the mean misfit
+in K, "change" the fitted change from 1970-89 to 1995-2014.
+
+| region | NorESM change | (a) SO2 above the region | (b) + ocean response, global SO2 | (c) + ocean response, own hemisphere |
+|---|---|---|---|---|
+| Europe and North America, land | +0.03 | error 0.59, change +1.00 | error 0.19, change +0.04 | error 0.19, change +0.03 |
+| South and East Asia, land | -0.19 | error 0.45, change -0.97 | error 0.17, change -0.13 | error 0.17, change -0.13 |
+| ocean 30-65N | -0.07 | error 0.14, change +0.17 | error 0.11, change +0.09 | error 0.11, change +0.08 |
+| ocean 30S-30N | -0.17 | error 0.12, change -0.28 | error 0.10, change -0.13 | error 0.10, change -0.13 |
+| Arctic, north of 65N | -0.47 | error 0.67, change +0.73 | error 0.49, change -0.35 | error 0.49, change -0.35 |
+| southern hemisphere | -0.16 | error 0.10, change +0.04 | error 0.09, change -0.03 | error 0.09, change -0.04 |
+| globe | -0.16 | error 0.13, change +0.11 | error 0.09, change -0.05 | same as (b) |
+
+What it shows:
+- A split by hemisphere adds nothing. Nearly all the SO2 is in the north, so the northern number is the global
+  number times 1.9 (correlation 0.9999), and (c) equals (b) in every row.
+- NorESM's regions follow the global slow number, not the SO2 above them. For the land of Europe and North America
+  the SO2 above it alone gives an error of 0.59 K and a warming back of 1.0 K that NorESM does not have; with the
+  global slow number the error is 0.19 K and the weight of the local SO2 drops to zero.
+- Each region needs its own strength for that number (fit weights: Europe and North America -10, South and East
+  Asia -6, ocean 30-65N -6, tropical ocean -2). The model as it is cannot give that: the number is added to the
+  global latent z2, which has one pattern for the whole globe, the same one it uses for CO2.
+- The fit does not explain everything: for the globe it gives -0.05 K of the further -0.16 K after 1980.
+
+Proposal (`architecture_aerosol_input.png`, drawn by `draw_architecture_options.py`): give the two numbers that
+already exist (ocean response to global black carbon and to global SO2) to every local latent directly, next to z2,
+so that each local latent learns its own strength. No new input data and no new test files are needed.
+Alternative not chosen first: a second global latent for aerosols. It keeps the two-level structure, but the model
+would have to tell two global latents apart from temperature alone, and one seed in three already goes wrong.
+
+Limits of this check: SO2 only (no black carbon); SO2 before 1929 is a straight line from zero in 1850; a fit with
+free weights shows what the inputs could explain, not what the trained model will learn. The fit uses the
+aerosol-only run, which is our test run: the choice of design is therefore no longer independent of that test.
+
+## ar1: result of the proposal - the ocean response to aerosols sent to every local latent (2026-12-07)
+
+Three new trainings (seeds 1, 3, 4; 120000 iterations), the same as "both new runs + ocean response to aerosols"
+except for one switch: `model_params.aerosol_response_target: "local"`. The two numbers (ocean response to global
+black carbon and to global SO2) are no longer added to the global latent z2. They are added to the next value of
+each of the 48 local latents, with one learned strength per latent and per number (all zero at the start).
+
+Result: it does not help. The regions still follow the SO2 above them, and the global cooling is weaker than before.
+
+Does the land of Europe and North America stay cold after its SO2 falls? Change from 1970-89 to 1995-2014 in the
+test with aerosols alone (`region_so2_vs_cooling_local.png`, `.csv`):
+
+| | NorESM2-LM | sent to z2 (seeds 1 / 3 / 4) | sent to every local latent (seeds 1 / 3 / 4) |
+|---|---|---|---|
+| Europe and North America, land | +0.03 K | +0.31 / +0.55 / +0.24 K | +0.30 / +0.31 / +0.21 K |
+| South and East Asia, land | -0.19 K | +0.11 / +0.08 / +0.10 K | +0.19 / -0.00 / +0.06 K |
+| ocean 30-65N | -0.07 K | +0.15 / +0.15 / +0.16 K | +0.13 / +0.14 / +0.14 K |
+
+Global mean, the same three tests as before (`aerosol_only_effect_aerosol_local.png`,
+`cleaner_air_effect_aerosol_local.png`):
+
+| test | NorESM2-LM | maps only | sent to z2 | sent to every local latent |
+|---|---|---|---|---|
+| aerosols alone, 1970-89 | -0.62 K | -0.59 / -0.45 / -0.42 | -0.58 / -0.48 / -0.59 | -0.46 / -0.37 / -0.43 |
+| aerosols alone, 1995-2014 | -0.78 K | -0.54 / -0.43 / -0.35 | -0.55 / -0.48 / -0.53 | -0.40 / -0.38 / -0.35 |
+| cleaner air, 2041-54 | +0.24 K | +0.05 / +0.07 / +0.13 | +0.08 / +0.23 / +0.21 | +0.01 / +0.09 / +0.10 |
+| abrupt 4xCO2, years 11-50 | 3.17 K | | 2.95 / 3.26 / 3.55 | 2.93 / 3.12 / 3.57 |
+| ssp370, last 10 years minus first 10 | 2.10 K | | 1.92 / 2.34 / 2.97 | 2.08 / 1.90 / 4.10 |
+
+Rollout with the 1850 aerosol maps (should stay at zero), 1995-2014: +0.00 / -0.11 / -0.08 K.
+ssp370 with the aerosol maps held at 2015 rises by 1.79 / 2.08 / 2.37 K. Seed 4 runs away after 2070 with the real
+maps (4.10 K), as seed 4 of the earlier version did to a smaller degree.
+
+What the trained models hold (`local_aerosol_scale`, 48 latents x 2 numbers, read from `model.pth`):
+- SO2: mean +0.02 / +0.11 / +0.11, range -0.62..+0.59 / -1.04..+0.98 / -0.87..+1.63; negative (cooling direction
+  of the latent, not yet of the temperature) in 23 / 16 / 21 of 48 latents.
+- Black carbon: mean +0.03 / +0.09 / +0.08, range up to -0.61..+0.93.
+- Strength of z2's answer to CO2 (`forcing_scale`): 0.296 / 0.308 / 0.257, as in the earlier runs.
+The strengths are large and differ in sign from latent to latent. What temperature pattern they add up to has not
+been drawn yet (it needs the decoder), so "no common direction" is a statement about the latents only.
+
+Reading (mine) and its test: see the next section, av2. The first half held (the warming back comes from the SO2
+map above the region); the second half was wrong (the new link does learn a lasting cooling).
+
+Technical note: one of the 18 rollouts (seed 4, 2015 maps) failed with "pickle data was truncated" while reading the
+statistics file, because several rollouts started in the same second and one of them was rewriting that file. It ran
+through when started again alone.
+
+`region_so2_vs_cooling.py` got the option `--suffix=_name`, so a second model does not overwrite the first figure.
+
+## av2: which input makes Europe and North America warm back - the aerosol maps or the slow number? (2026-12-07)
+
+Test: in the trained models the two aerosol inputs are switched on one at a time, in the test with aerosols alone
+(1929-2014, CO2 and CH4 at 1850). "Maps only" = historical black-carbon and SO2 maps, slow number at zero
+(`mapsonly.npz`). "Slow number only" = maps of 1850, historical slow number (`slowonly.npz`). Each is the difference
+to the rollout with both at 1850. 12 rollouts: two scenarios x two model versions x seeds 1, 3, 4. Figure
+`aerosol_paths_split.png`, numbers `aerosol_paths_split.csv`, script `aerosol_paths_split.py`.
+
+Land of Europe and North America, 1970-89 -> 1995-2014 (NorESM2-LM: -1.60 -> -1.57 K, change +0.03):
+
+| model version | inputs on | seed 1 | seed 3 | seed 4 |
+|---|---|---|---|---|
+| slow number to local latents | both | -1.41 -> -1.10 (+0.30) | -1.41 -> -1.11 (+0.31) | -1.33 -> -1.12 (+0.21) |
+| slow number to local latents | maps only | -0.70 -> -0.32 (+0.38) | -0.30 -> +0.04 (+0.34) | -0.34 -> +0.04 (+0.39) |
+| slow number to local latents | slow number only | -0.75 -> -0.74 (+0.01) | -1.18 -> -1.26 (-0.07) | -1.29 -> -1.28 (+0.01) |
+| slow number to z2 | both | -1.64 -> -1.33 (+0.31) | -1.46 -> -0.91 (+0.55) | -1.30 -> -1.06 (+0.24) |
+| slow number to z2 | maps only | -1.34 -> -1.07 (+0.27) | -1.18 -> -0.73 (+0.45) | -0.88 -> -0.68 (+0.20) |
+| slow number to z2 | slow number only | -0.80 -> -0.67 (+0.13) | -0.50 -> -0.35 (+0.15) | -0.92 -> -0.68 (+0.25) |
+
+Whole globe, 1995-2014 (NorESM2-LM -0.78 K):
+
+| model version | both | maps only | slow number only |
+|---|---|---|---|
+| slow number to local latents | -0.39 / -0.38 / -0.35 | -0.12 / -0.08 / -0.14 | -0.26 / -0.38 / -0.29 |
+| slow number to z2 | -0.55 / -0.48 / -0.52 | -0.40 / -0.36 / -0.30 | -0.38 / -0.25 / -0.36 |
+
+What it shows:
+- In the version with the slow number sent to the local latents, the slow number alone keeps Europe and North
+  America cold after 1980, as NorESM does (change +0.01 / -0.07 / +0.01 K), and it carries most of the cooling there
+  (-0.7 to -1.3 K). The new link does what it was built for.
+- The warming back comes from the map link alone: with the maps only, the region warms back by 0.34 to 0.39 K, and
+  by 1995-2014 the maps cool it by almost nothing. Both inputs together give about the sum of the two.
+- In the version with the slow number sent to z2, both inputs warm back (maps +0.20 to +0.45 K, slow number +0.13
+  to +0.25 K), and the maps carry most of the regional cooling.
+- Globally the two inputs add up in both versions. The version with local latents loses on the global total
+  because its maps cool the globe by only about 0.1 K (0.3 to 0.4 K in the z2 version).
+
+Not tested: a model that has the slow number on the local latents and no aerosol maps at all.
+
+## ax2: how our steps compare with Clark et al. 2026 (arXiv 2606.07928) and with ArchesClimate (2026-12-07)
+
+Read through the web tool. Clark et al.: abstract to section 3.1.1 word for word, the later sections not.
+ArchesClimate forced-response paper (arXiv 2605.16929): sections 1 to 4.4.1.
+
+Clark et al. (emulator of the SHiELD atmosphere model):
+- Problem in their words: the earlier emulators were "trained on datasets where the SST and CO2 are correlated,
+  limiting their ability to accurately learn their separate effects".
+- Fix 1, new training data: nine 5-year simulations in which CO2 is drawn at random every 30 days between a quarter
+  and four times the reference value, while sea surface temperature follows a fixed warming. The random values are
+  drawn evenly on a log scale; this is what "logarithmic centering" refers to (it is not a transform of the input).
+- Fix 2: the ocean is a simple physics model (slab ocean), not learned. Sea surface temperature is prescribed in
+  training.
+- Fix 3: after each step a constant is added to the temperature everywhere so that energy is conserved.
+- Their training also holds runs at 1x, 2x and 4x CO2, so the abrupt-4xCO2 level is inside their training data.
+- The word "causal" does not appear in the part that was read.
+
+ArchesClimate (emulator of IPSL-CM6A-LR): trained on historical, piControl and five SSPs; abrupt-4xCO2 and the
+single-forcing runs are tests only. Its main model jumps to near its final state within five years of 4xCO2 and
+warms only 0.98 K afterwards. To learn each forcing's own effect it hides forcing inputs at random during training.
+
+Our steps, sorted by kind (the sorting is ours):
+| step | kind | counterpart |
+|---|---|---|
+| historical + SSPs only: fast and slow answer to CO2, and CO2 and aerosols, cannot be told apart | finding | same starting point as Clark |
+| ocean timing from FaIR as an input | physics knowledge from outside | Clark's physics ocean |
+| greenhouse-gas-only run (and cleaner-air run) in the training | extra data with the causes separated | Clark's random-CO2 runs; ours exist in the CMIP archive |
+| slow ocean answer to aerosols as an input, to z2 and then to the local latents | hand-built input; second design chosen while looking at the test run | none |
+| (not done) hiding inputs at random during training | training procedure | ArchesClimate |
+| (not done) energy correction of the output | correction after the fact | Clark |
+
+Correction of an earlier statement of mine: "CO2 on a log scale is Clark's trick, we tried it" was wrong. Our log-CO2
+input (2026-11-29) is a transform of the input; Clark's log scale is only how the random CO2 values are drawn.

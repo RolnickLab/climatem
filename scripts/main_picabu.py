@@ -331,6 +331,7 @@ def main(
                     forcing_memory_labels=extra_labels,
                     global_to_map=model_params.global_to_map,  # thesis opt-in: direct z2 -> map route
                     forcing_response=getattr(model_params, "forcing_response", "free"),  # thesis: fixed forcing shape
+                    aerosol_response_target=getattr(model_params, "aerosol_response_target", "global"),
                     physics_co2=getattr(model_params, "physics_co2", None),
                     physics_ch4=getattr(model_params, "physics_ch4", None),
                 )
