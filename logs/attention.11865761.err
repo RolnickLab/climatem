@@ -1,0 +1,110 @@
+The following modules were not unloaded:
+  (Use "module --force purge" to unload all):
+
+  1) Mila
+[=== Module cudatoolkit/12.4.1 loaded ===]
+[=== Module python/3.10 loaded ===]
+The following values were not passed to `accelerate launch` and had defaults used instead:
+	`--mixed_precision` was set to a value of `'no'`
+	`--dynamo_backend` was set to a value of `'no'`
+To avoid this warning pass in values for each of the problematic parameters or run `accelerate config`.
+/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/accelerate/accelerator.py:443: UserWarning: `log_with=wandb` was passed but no supported trackers are currently installed.
+  warnings.warn(f"`log_with={log_with}` was passed but no supported trackers are currently installed.")
+2026-11-23 20:42:21,217 | INFO | __main__ | new data path: /network/scratch/i/ilija.trajkovic/data/healpix_data_reducedim_4
+2026-11-23 20:42:21,217 | INFO | __main__ | new exp path: /network/scratch/i/ilija.trajkovic/results/attention_A/
+2026-11-23 20:42:21,217 | INFO | __main__ | new icosahedron path: /home/mila/i/ilija.trajkovic/projects/climatem/thesis/mappings/healpix_resdown4_lonlat_mapping.npy
+/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/torch/__init__.py:1144: UserWarning: torch.set_default_tensor_type() is deprecated as of PyTorch 2.1, please use torch.set_default_dtype() and torch.set_default_device() as alternatives. (Triggered internally at ../torch/csrc/tensor/python_tensor.cpp:432.)
+  _C._set_default_tensor_type(t)
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/dask/array/core.py:133: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  c = np.asarray(c)
+  0%|          | 0/6192 [00:00<?, ?it/s]  4%|▍         | 273/6192 [00:00<00:02, 2728.42it/s]  9%|▉         | 556/6192 [00:00<00:02, 2787.01it/s] 14%|█▎        | 843/6192 [00:00<00:01, 2823.01it/s] 18%|█▊        | 1132/6192 [00:00<00:01, 2845.97it/s] 23%|██▎       | 1421/6192 [00:00<00:01, 2860.06it/s] 28%|██▊       | 1710/6192 [00:00<00:01, 2868.31it/s] 32%|███▏      | 2001/6192 [00:00<00:01, 2879.46it/s] 37%|███▋      | 2289/6192 [00:00<00:01, 2878.73it/s] 42%|████▏     | 2580/6192 [00:00<00:01, 2888.40it/s] 46%|████▋     | 2869/6192 [00:01<00:01, 2876.45it/s] 51%|█████     | 3157/6192 [00:01<00:01, 2861.68it/s] 56%|█████▌    | 3444/6192 [00:01<00:00, 2835.09it/s] 60%|██████    | 3732/6192 [00:01<00:00, 2847.10it/s] 65%|██████▍   | 4017/6192 [00:01<00:00, 2827.71it/s] 69%|██████▉   | 4300/6192 [00:01<00:00, 2802.86it/s] 74%|███████▍  | 4581/6192 [00:01<00:00, 2775.24it/s] 78%|███████▊  | 4859/6192 [00:01<00:00, 2749.23it/s] 83%|████████▎ | 5134/6192 [00:01<00:00, 2723.62it/s] 87%|████████▋ | 5407/6192 [00:01<00:00, 2719.15it/s] 92%|█████████▏| 5689/6192 [00:02<00:00, 2748.07it/s] 96%|█████████▋| 5971/6192 [00:02<00:00, 2768.41it/s]100%|██████████| 6192/6192 [00:02<00:00, 2811.99it/s]
+  0%|          | 0/6012 [00:00<?, ?it/s]  5%|▍         | 285/6012 [00:00<00:02, 2842.24it/s] 10%|▉         | 576/6012 [00:00<00:01, 2876.46it/s] 14%|█▍        | 864/6012 [00:00<00:01, 2874.90it/s] 19%|█▉        | 1152/6012 [00:00<00:01, 2847.44it/s] 24%|██▍       | 1437/6012 [00:00<00:01, 2840.51it/s] 29%|██▊       | 1728/6012 [00:00<00:01, 2862.86it/s] 34%|███▎      | 2021/6012 [00:00<00:01, 2881.51it/s] 38%|███▊      | 2312/6012 [00:00<00:01, 2888.49it/s] 43%|████▎     | 2601/6012 [00:00<00:01, 2879.41it/s] 48%|████▊     | 2889/6012 [00:01<00:01, 2867.67it/s] 53%|█████▎    | 3177/6012 [00:01<00:00, 2870.14it/s] 58%|█████▊    | 3467/6012 [00:01<00:00, 2879.09it/s] 62%|██████▏   | 3755/6012 [00:01<00:00, 2841.06it/s] 67%|██████▋   | 4040/6012 [00:01<00:00, 2809.39it/s] 72%|███████▏  | 4322/6012 [00:01<00:00, 2763.95it/s] 76%|███████▋  | 4599/6012 [00:01<00:00, 2732.63it/s] 81%|████████  | 4873/6012 [00:01<00:00, 2714.49it/s] 86%|████████▌ | 5155/6012 [00:01<00:00, 2744.10it/s] 91%|█████████ | 5443/6012 [00:01<00:00, 2781.96it/s] 95%|█████████▌| 5733/6012 [00:02<00:00, 2814.38it/s]100%|██████████| 6012/6012 [00:02<00:00, 2827.82it/s]
+  0%|          | 0/5940 [00:00<?, ?it/s]  5%|▍         | 290/5940 [00:00<00:01, 2891.63it/s] 10%|▉         | 580/5940 [00:00<00:01, 2883.23it/s] 15%|█▍        | 869/5940 [00:00<00:01, 2846.93it/s] 20%|█▉        | 1159/5940 [00:00<00:01, 2863.82it/s] 24%|██▍       | 1449/5940 [00:00<00:01, 2875.38it/s] 29%|██▉       | 1740/5940 [00:00<00:01, 2883.82it/s] 34%|███▍      | 2031/5940 [00:00<00:01, 2889.63it/s] 39%|███▉      | 2322/5940 [00:00<00:01, 2896.04it/s] 44%|████▍     | 2612/5940 [00:00<00:01, 2874.64it/s] 49%|████▉     | 2901/5940 [00:01<00:01, 2877.70it/s] 54%|█████▎    | 3190/5940 [00:01<00:00, 2879.58it/s] 59%|█████▊    | 3479/5940 [00:01<00:00, 2882.31it/s] 63%|██████▎   | 3768/5940 [00:01<00:00, 2868.20it/s] 68%|██████▊   | 4057/5940 [00:01<00:00, 2872.23it/s] 73%|███████▎  | 4349/5940 [00:01<00:00, 2883.76it/s] 78%|███████▊  | 4639/5940 [00:01<00:00, 2887.75it/s] 83%|████████▎ | 4929/5940 [00:01<00:00, 2888.37it/s] 88%|████████▊ | 5218/5940 [00:01<00:00, 2885.71it/s] 93%|█████████▎| 5507/5940 [00:01<00:00, 2862.08it/s] 98%|█████████▊| 5794/5940 [00:02<00:00, 2863.39it/s]100%|██████████| 5940/5940 [00:02<00:00, 2875.68it/s]
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/dask/array/core.py:133: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  c = np.asarray(c)
+  0%|          | 0/3096 [00:00<?, ?it/s]  8%|▊         | 253/3096 [00:00<00:01, 2525.84it/s] 17%|█▋        | 515/3096 [00:00<00:01, 2578.91it/s] 25%|██▌       | 782/3096 [00:00<00:00, 2617.19it/s] 34%|███▎      | 1044/3096 [00:00<00:00, 2578.27it/s] 42%|████▏     | 1311/3096 [00:00<00:00, 2610.89it/s] 51%|█████     | 1573/3096 [00:00<00:00, 2584.21it/s] 59%|█████▉    | 1842/3096 [00:00<00:00, 2617.19it/s] 68%|██████▊   | 2112/3096 [00:00<00:00, 2640.67it/s] 77%|███████▋  | 2377/3096 [00:00<00:00, 2609.12it/s] 85%|████████▌ | 2646/3096 [00:01<00:00, 2631.99it/s] 94%|█████████▍| 2916/3096 [00:01<00:00, 2651.07it/s]100%|██████████| 3096/3096 [00:01<00:00, 2611.47it/s]
+  0%|          | 0/6012 [00:00<?, ?it/s]  4%|▍         | 268/6012 [00:00<00:02, 2676.65it/s]  9%|▉         | 536/6012 [00:00<00:02, 2649.88it/s] 13%|█▎        | 802/6012 [00:00<00:01, 2624.98it/s] 18%|█▊        | 1067/6012 [00:00<00:01, 2633.01it/s] 22%|██▏       | 1335/6012 [00:00<00:01, 2647.70it/s] 27%|██▋       | 1600/6012 [00:00<00:01, 2626.66it/s] 31%|███       | 1868/6012 [00:00<00:01, 2642.04it/s] 35%|███▌      | 2133/6012 [00:00<00:01, 2593.31it/s] 40%|████      | 2405/6012 [00:00<00:01, 2632.08it/s] 44%|████▍     | 2669/6012 [00:01<00:01, 2633.80it/s] 49%|████▉     | 2933/6012 [00:01<00:01, 2603.25it/s] 53%|█████▎    | 3197/6012 [00:01<00:01, 2611.91it/s] 58%|█████▊    | 3459/6012 [00:01<00:00, 2578.41it/s] 62%|██████▏   | 3719/6012 [00:01<00:00, 2583.20it/s] 66%|██████▌   | 3981/6012 [00:01<00:00, 2592.89it/s] 71%|███████   | 4241/6012 [00:01<00:00, 2563.62it/s] 75%|███████▌  | 4512/6012 [00:01<00:00, 2605.25it/s] 79%|███████▉  | 4773/6012 [00:01<00:00, 2594.19it/s] 84%|████████▍ | 5037/6012 [00:01<00:00, 2607.51it/s] 88%|████████▊ | 5298/6012 [00:02<00:00, 2580.36it/s] 92%|█████████▏| 5557/6012 [00:02<00:00, 2515.69it/s] 97%|█████████▋| 5809/6012 [00:02<00:00, 2468.18it/s]100%|██████████| 6012/6012 [00:02<00:00, 2575.58it/s]
+2026-11-23 20:44:39,844 | INFO | __main__ | Using 1 variables
+2026-11-23 20:44:39,849 | INFO | __main__ | Instantiate Hierarchical LatentTSDCD! Forcings as condition
+2026-11-23 20:44:41,678 | INFO | __main__ | Multiple global and spatial forcings! Importing from train_model_multi
+2026-11-23 20:44:41,703 | INFO | climatem.model.train_model_multi | Using standard Plotter for climate data visualization
+2026-11-23 20:44:41,704 | INFO | climatem.model.train_model_multi | Preparing all the models here!
+2026-11-23 20:44:41,758 | INFO | __main__ | Where is my model? cuda:0
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/model/prox.py:43: UserWarning: This overload of addcmul_ is deprecated:
+	addcmul_(Number value, Tensor tensor1, Tensor tensor2)
+Consider using one of the following signatures instead:
+	addcmul_(Tensor tensor1, Tensor tensor2, *, Number value = 1) (Triggered internally at ../torch/csrc/utils/python_arg_parser.cpp:1642.)
+  square_avg.mul_(alpha).addcmul_(1 - alpha, grad, grad)
+2026-11-23 20:44:59,728 | INFO | climatem.model.train_model_multi | The spatial spectra score is the best we have seen for all variables, I am in the if.
+2026-11-23 20:44:59,788 | INFO | climatem.model.train_model_multi | Best spatial spectra score: tensor([33.0776])
+2026-11-23 20:44:59,789 | INFO | climatem.model.train_model_multi | Saving the model, since the spatial spectra score is the best we have seen for all variables.
+2026-11-23 20:45:58,748 | INFO | climatem.model.train_model_multi | ****************************************************************************************
+2026-11-23 20:45:58,748 | INFO | climatem.model.train_model_multi | Plotting Iteration 100
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/plotting/plot_model_output.py:1070: UserWarning: Data has no positive values, and therefore cannot be log-scaled.
+  ax.set_yscale("log")
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/plotting/plot_model_output.py:1085: UserWarning: Data has no positive values, and therefore cannot be log-scaled.
+  plt.savefig(path / fname, format="png")
+2026-11-23 20:46:08,377 | INFO | accelerate.accelerator | Saving current state to /network/scratch/i/ilija.trajkovic/results/attention_A/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261123_204441/training_results
+2026-11-23 20:46:08,390 | INFO | accelerate.checkpointing | Model weights saved in /network/scratch/i/ilija.trajkovic/results/attention_A/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261123_204441/training_results/model.safetensors
+2026-11-23 20:46:08,401 | INFO | accelerate.checkpointing | Optimizer state saved in /network/scratch/i/ilija.trajkovic/results/attention_A/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261123_204441/training_results/optimizer.bin
+2026-11-23 20:46:08,402 | INFO | accelerate.checkpointing | Scheduler state saved in /network/scratch/i/ilija.trajkovic/results/attention_A/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261123_204441/training_results/scheduler.bin
+2026-11-23 20:46:08,414 | INFO | accelerate.checkpointing | Random states saved in /network/scratch/i/ilija.trajkovic/results/attention_A/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261123_204441/training_results/random_states_0.pkl
+2026-11-23 20:46:16,428 | INFO | climatem.model.train_model_multi | The spatial spectra score is the best we have seen for all variables, I am in the if.
+2026-11-23 20:46:16,429 | INFO | climatem.model.train_model_multi | Best spatial spectra score: tensor([31.9897])
+2026-11-23 20:46:16,429 | INFO | climatem.model.train_model_multi | Saving the model, since the spatial spectra score is the best we have seen for all variables.
+2026-11-23 20:46:24,010 | INFO | climatem.model.train_model_multi | Thresholding ================
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/plotting/plot_model_output.py:1070: UserWarning: Data has no positive values, and therefore cannot be log-scaled.
+  ax.set_yscale("log")
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/plotting/plot_model_output.py:1085: UserWarning: Data has no positive values, and therefore cannot be log-scaled.
+  plt.savefig(path / fname, format="png")
+2026-11-23 20:46:33,412 | INFO | climatem.model.train_model_multi | ****************************************************************************************
+Traceback (most recent call last):
+  File "/home/mila/i/ilija.trajkovic/projects/climatem/thesis/scripts/main_picabu.py", line 653, in <module>
+    main(experiment_params, data_params, train_params, model_params, optim_params, plot_params, savar_params,rollout_params)
+  File "/home/mila/i/ilija.trajkovic/projects/climatem/thesis/scripts/main_picabu.py", line 393, in main
+    valid_loss = trainer.train_with_QPM()
+  File "/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/model/train_model_multi.py", line 608, in train_with_QPM
+    "valid_loss2": -self.valid_loss_list[-2],
+IndexError: list index out of range
+Traceback (most recent call last):
+  File "/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/bin/accelerate", line 8, in <module>
+    sys.exit(main())
+  File "/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/accelerate/commands/accelerate_cli.py", line 48, in main
+    args.func(args)
+  File "/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/accelerate/commands/launch.py", line 1168, in launch_command
+    simple_launcher(args)
+  File "/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/accelerate/commands/launch.py", line 763, in simple_launcher
+    raise subprocess.CalledProcessError(returncode=process.returncode, cmd=cmd)
+subprocess.CalledProcessError: Command '['/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/bin/python', 'main_picabu.py', '--config-path', 'single_param_file_condition_attention_A_mila.json', '--hp', 'train_params.max_iteration=200', '--hp', 'plot_params.plot_freq=100', '--hp', 'plot_params.print_freq=50']' returned non-zero exit status 1.

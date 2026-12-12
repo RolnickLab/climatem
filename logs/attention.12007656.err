@@ -1,0 +1,29 @@
+The following modules were not unloaded:
+  (Use "module --force purge" to unload all):
+
+  1) Mila
+[=== Module cudatoolkit/12.4.1 loaded ===]
+[=== Module python/3.10 loaded ===]
+The following values were not passed to `accelerate launch` and had defaults used instead:
+	`--mixed_precision` was set to a value of `'no'`
+	`--dynamo_backend` was set to a value of `'no'`
+To avoid this warning pass in values for each of the problematic parameters or run `accelerate config`.
+/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/accelerate/accelerator.py:443: UserWarning: `log_with=wandb` was passed but no supported trackers are currently installed.
+  warnings.warn(f"`log_with={log_with}` was passed but no supported trackers are currently installed.")
+2026-12-01 19:31:14,869 | INFO | __main__ | new data path: /network/scratch/i/ilija.trajkovic/data/healpix_data_reducedim_4
+2026-12-01 19:31:14,869 | INFO | __main__ | new exp path: /network/scratch/i/ilija.trajkovic/results/attention_B_noaer_ebm_seed2/
+2026-12-01 19:31:14,869 | INFO | __main__ | new icosahedron path: /home/mila/i/ilija.trajkovic/projects/climatem/thesis/mappings/healpix_resdown4_lonlat_mapping.npy
+Traceback (most recent call last):
+  File "/home/mila/i/ilija.trajkovic/projects/climatem/thesis/scripts/main_picabu.py", line 586, in <module>
+    experiment_params = expParams(**params["exp_params"])
+TypeError: expParams.__init__() got an unexpected keyword argument 'seed'
+Traceback (most recent call last):
+  File "/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/bin/accelerate", line 8, in <module>
+    sys.exit(main())
+  File "/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/accelerate/commands/accelerate_cli.py", line 48, in main
+    args.func(args)
+  File "/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/accelerate/commands/launch.py", line 1168, in launch_command
+    simple_launcher(args)
+  File "/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/accelerate/commands/launch.py", line 763, in simple_launcher
+    raise subprocess.CalledProcessError(returncode=process.returncode, cmd=cmd)
+subprocess.CalledProcessError: Command '['/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/bin/python', 'main_picabu.py', '--config-path', 'single_param_file_condition_attention_B_noaer_ebm_mila.json', '--hp', 'train_params.max_iteration=120000', '--hp', 'exp_params.seed=2', '--hp', 'exp_params.exp_path=$SCRATCH/results/attention_B_noaer_ebm_seed2/']' returned non-zero exit status 1.

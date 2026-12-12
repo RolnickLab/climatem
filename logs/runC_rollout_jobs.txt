@@ -1,0 +1,22 @@
+12174408 shan_baseline_extra_mumax_seed1 4x 260000
+12174409 shan_baseline_extra_mumax_seed1 ssp370 260000
+12174410 shan_baseline_extra_mumax_seed1 co2fix 260000
+12174411 shan_baseline_extra_mumax_seed1 ch4fix 260000
+12174412 shan_baseline_extra_mumax_seed1 4x 300000
+12174413 shan_baseline_extra_mumax_seed1 ssp370 300000
+12174414 shan_baseline_extra_mumax_seed1 co2fix 300000
+12174415 shan_baseline_extra_mumax_seed1 ch4fix 300000
+12174416 shan_baseline_extra_mumax_seed1 bothfix 300000
+12174417 shan_baseline_extra_mumax_seed1 frozenaer 300000
+12174424 shan_baseline_extra_mumax_seed2 4x 260000
+12174425 shan_baseline_extra_mumax_seed2 ssp370 260000
+12174426 shan_baseline_extra_mumax_seed2 co2fix 260000
+12174427 shan_baseline_extra_mumax_seed2 ch4fix 260000
+12174428 shan_baseline_extra_mumax_seed2 4x 300000
+12174429 shan_baseline_extra_mumax_seed2 ssp370 300000
+12174430 shan_baseline_extra_mumax_seed2 co2fix 300000
+12174431 shan_baseline_extra_mumax_seed2 ch4fix 300000
+12174432 shan_baseline_extra_mumax_seed2 bothfix 300000
+12174433 shan_baseline_extra_mumax_seed2 frozenaer 300000
+12184084 shan_baseline_extra_mumax_seed1 ch4fix 260000 (retry)
+12184085 shan_baseline_extra_mumax_seed2 frozenaer 300000 (retry)

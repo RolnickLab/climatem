@@ -1,0 +1,251 @@
+The following modules were not unloaded:
+  (Use "module --force purge" to unload all):
+
+  1) Mila
+[=== Module cudatoolkit/12.4.1 loaded ===]
+[=== Module python/3.10 loaded ===]
+The following values were not passed to `accelerate launch` and had defaults used instead:
+	`--mixed_precision` was set to a value of `'no'`
+	`--dynamo_backend` was set to a value of `'no'`
+To avoid this warning pass in values for each of the problematic parameters or run `accelerate config`.
+/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/accelerate/accelerator.py:443: UserWarning: `log_with=wandb` was passed but no supported trackers are currently installed.
+  warnings.warn(f"`log_with={log_with}` was passed but no supported trackers are currently installed.")
+2026-12-10 12:49:25,397 | INFO | __main__ | new data path: /network/scratch/i/ilija.trajkovic/data/healpix_data_reducedim_4
+2026-12-10 12:49:25,397 | INFO | __main__ | new exp path: /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/
+2026-12-10 12:49:25,397 | INFO | __main__ | new icosahedron path: /home/mila/i/ilija.trajkovic/projects/climatem/thesis/mappings/healpix_resdown4_lonlat_mapping.npy
+/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/torch/__init__.py:1144: UserWarning: torch.set_default_tensor_type() is deprecated as of PyTorch 2.1, please use torch.set_default_dtype() and torch.set_default_device() as alternatives. (Triggered internally at ../torch/csrc/tensor/python_tensor.cpp:432.)
+  _C._set_default_tensor_type(t)
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/dask/array/core.py:133: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  c = np.asarray(c)
+  0%|          | 0/6192 [00:00<?, ?it/s]  6%|▌         | 380/6192 [00:00<00:01, 3797.70it/s] 12%|█▏        | 771/6192 [00:00<00:01, 3857.75it/s] 19%|█▉        | 1163/6192 [00:00<00:01, 3881.59it/s] 25%|██▌       | 1557/6192 [00:00<00:01, 3902.81it/s] 32%|███▏      | 1952/6192 [00:00<00:01, 3917.13it/s] 38%|███▊      | 2347/6192 [00:00<00:00, 3928.10it/s] 44%|████▍     | 2743/6192 [00:00<00:00, 3935.68it/s] 51%|█████     | 3138/6192 [00:00<00:00, 3939.80it/s] 57%|█████▋    | 3532/6192 [00:00<00:00, 3938.21it/s] 63%|██████▎   | 3926/6192 [00:01<00:00, 3929.35it/s] 70%|██████▉   | 4319/6192 [00:01<00:00, 3800.91it/s] 76%|███████▌  | 4713/6192 [00:01<00:00, 3841.57it/s] 82%|████████▏ | 5108/6192 [00:01<00:00, 3871.37it/s] 89%|████████▉ | 5503/6192 [00:01<00:00, 3893.58it/s] 95%|█████████▌| 5898/6192 [00:01<00:00, 3909.32it/s]100%|██████████| 6192/6192 [00:01<00:00, 3897.75it/s]
+  0%|          | 0/6012 [00:00<?, ?it/s]  7%|▋         | 396/6012 [00:00<00:01, 3955.96it/s] 13%|█▎        | 792/6012 [00:00<00:01, 3958.11it/s] 20%|█▉        | 1190/6012 [00:00<00:01, 3966.09it/s] 26%|██▋       | 1588/6012 [00:00<00:01, 3968.65it/s] 33%|███▎      | 1985/6012 [00:00<00:01, 3960.58it/s] 40%|███▉      | 2382/6012 [00:00<00:00, 3775.91it/s] 46%|████▌     | 2778/6012 [00:00<00:00, 3833.41it/s] 53%|█████▎    | 3176/6012 [00:00<00:00, 3878.16it/s] 59%|█████▉    | 3574/6012 [00:00<00:00, 3907.80it/s] 66%|██████▌   | 3972/6012 [00:01<00:00, 3929.38it/s] 73%|███████▎  | 4370/6012 [00:01<00:00, 3943.91it/s] 79%|███████▉  | 4767/6012 [00:01<00:00, 3951.75it/s] 86%|████████▌ | 5165/6012 [00:01<00:00, 3958.89it/s] 93%|█████████▎| 5563/6012 [00:01<00:00, 3963.91it/s] 99%|█████████▉| 5961/6012 [00:01<00:00, 3967.78it/s]100%|██████████| 6012/6012 [00:01<00:00, 3930.22it/s]
+  0%|          | 0/5940 [00:00<?, ?it/s]  7%|▋         | 391/5940 [00:00<00:01, 3909.18it/s] 13%|█▎        | 782/5940 [00:00<00:01, 3686.19it/s] 20%|█▉        | 1180/5940 [00:00<00:01, 3814.45it/s] 27%|██▋       | 1579/5940 [00:00<00:01, 3878.73it/s] 33%|███▎      | 1977/5940 [00:00<00:01, 3912.85it/s] 40%|███▉      | 2375/5940 [00:00<00:00, 3933.40it/s] 47%|████▋     | 2772/5940 [00:00<00:00, 3942.96it/s] 53%|█████▎    | 3170/5940 [00:00<00:00, 3951.55it/s] 60%|██████    | 3567/5940 [00:00<00:00, 3955.94it/s] 67%|██████▋   | 3964/5940 [00:01<00:00, 3959.48it/s] 73%|███████▎  | 4362/5940 [00:01<00:00, 3963.45it/s] 80%|████████  | 4759/5940 [00:01<00:00, 3954.11it/s] 87%|████████▋ | 5155/5940 [00:01<00:00, 3799.88it/s] 93%|█████████▎| 5553/5940 [00:01<00:00, 3850.09it/s]100%|██████████| 5940/5940 [00:01<00:00, 3896.50it/s]
+  0%|          | 0/9036 [00:00<?, ?it/s]  4%|▍         | 395/9036 [00:00<00:02, 3943.52it/s]  9%|▉         | 792/9036 [00:00<00:02, 3955.78it/s] 13%|█▎        | 1190/9036 [00:00<00:01, 3964.56it/s] 18%|█▊        | 1589/9036 [00:00<00:01, 3970.84it/s] 22%|██▏       | 1987/9036 [00:00<00:01, 3956.39it/s] 26%|██▋       | 2384/9036 [00:00<00:01, 3958.88it/s] 31%|███       | 2783/9036 [00:00<00:01, 3966.50it/s] 35%|███▌      | 3182/9036 [00:00<00:01, 3972.96it/s] 40%|███▉      | 3580/9036 [00:00<00:01, 3966.85it/s] 44%|████▍     | 3977/9036 [00:01<00:01, 3818.82it/s] 48%|████▊     | 4376/9036 [00:01<00:01, 3867.53it/s] 53%|█████▎    | 4775/9036 [00:01<00:01, 3901.67it/s] 57%|█████▋    | 5174/9036 [00:01<00:00, 3925.70it/s] 62%|██████▏   | 5572/9036 [00:01<00:00, 3941.53it/s] 66%|██████▌   | 5970/9036 [00:01<00:00, 3952.73it/s] 70%|███████   | 6369/9036 [00:01<00:00, 3963.09it/s] 75%|███████▍  | 6767/9036 [00:01<00:00, 3967.90it/s] 79%|███████▉  | 7166/9036 [00:01<00:00, 3971.58it/s] 84%|████████▎ | 7565/9036 [00:01<00:00, 3975.39it/s] 88%|████████▊ | 7963/9036 [00:02<00:00, 3969.09it/s] 93%|█████████▎| 8360/9036 [00:02<00:00, 3832.57it/s] 97%|█████████▋| 8759/9036 [00:02<00:00, 3877.09it/s]100%|██████████| 9036/9036 [00:02<00:00, 3930.03it/s]
+  0%|          | 0/1440 [00:00<?, ?it/s] 27%|██▋       | 395/1440 [00:00<00:00, 3947.58it/s] 55%|█████▍    | 791/1440 [00:00<00:00, 3953.68it/s] 82%|████████▎ | 1188/1440 [00:00<00:00, 3958.28it/s]100%|██████████| 1440/1440 [00:00<00:00, 3957.25it/s]
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/dask/array/core.py:133: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  c = np.asarray(c)
+  0%|          | 0/3096 [00:00<?, ?it/s] 13%|█▎        | 388/3096 [00:00<00:00, 3870.74it/s] 25%|██▌       | 778/3096 [00:00<00:00, 3886.40it/s] 38%|███▊      | 1167/3096 [00:00<00:00, 3817.59it/s] 50%|█████     | 1549/3096 [00:00<00:00, 3715.94it/s] 63%|██████▎   | 1940/3096 [00:00<00:00, 3781.15it/s] 75%|███████▌  | 2330/3096 [00:00<00:00, 3819.04it/s] 88%|████████▊ | 2720/3096 [00:00<00:00, 3842.27it/s]100%|██████████| 3096/3096 [00:00<00:00, 3829.11it/s]
+  0%|          | 0/6012 [00:00<?, ?it/s]  6%|▋         | 389/6012 [00:00<00:01, 3887.29it/s] 13%|█▎        | 781/6012 [00:00<00:01, 3903.91it/s] 20%|█▉        | 1173/6012 [00:00<00:01, 3909.88it/s] 26%|██▌       | 1565/6012 [00:00<00:01, 3910.18it/s] 33%|███▎      | 1957/6012 [00:00<00:01, 3910.93it/s] 39%|███▉      | 2349/6012 [00:00<00:00, 3757.77it/s] 46%|████▌     | 2737/6012 [00:00<00:00, 3793.62it/s] 52%|█████▏    | 3128/6012 [00:00<00:00, 3828.78it/s] 59%|█████▊    | 3519/6012 [00:00<00:00, 3853.39it/s] 65%|██████▌   | 3909/6012 [00:01<00:00, 3867.58it/s] 72%|███████▏  | 4300/6012 [00:01<00:00, 3879.30it/s] 78%|███████▊  | 4691/6012 [00:01<00:00, 3887.03it/s] 85%|████████▍ | 5082/6012 [00:01<00:00, 3892.60it/s] 91%|█████████ | 5473/6012 [00:01<00:00, 3896.05it/s] 98%|█████████▊| 5864/6012 [00:01<00:00, 3900.02it/s]100%|██████████| 6012/6012 [00:01<00:00, 3873.30it/s]
+2026-12-10 12:51:22,690 | INFO | __main__ | Using 1 variables
+2026-12-10 12:51:22,693 | INFO | __main__ | Instantiate Hierarchical LatentTSDCD! Forcings as condition
+2026-12-10 12:51:24,212 | INFO | __main__ | Multiple global and spatial forcings! Importing from train_model_multi
+2026-12-10 12:51:24,236 | INFO | climatem.model.train_model_multi | Using standard Plotter for climate data visualization
+2026-12-10 12:51:24,238 | INFO | climatem.model.train_model_multi | Preparing all the models here!
+2026-12-10 12:51:24,281 | INFO | __main__ | Where is my model? cuda:0
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/model/prox.py:43: UserWarning: This overload of addcmul_ is deprecated:
+	addcmul_(Number value, Tensor tensor1, Tensor tensor2)
+Consider using one of the following signatures instead:
+	addcmul_(Tensor tensor1, Tensor tensor2, *, Number value = 1) (Triggered internally at ../torch/csrc/utils/python_arg_parser.cpp:1642.)
+  square_avg.mul_(alpha).addcmul_(1 - alpha, grad, grad)
+2026-12-10 13:20:20,236 | INFO | climatem.model.train_model_multi | ****************************************************************************************
+2026-12-10 13:20:20,237 | INFO | climatem.model.train_model_multi | Plotting Iteration 20000
+2026-12-10 13:20:27,827 | INFO | accelerate.accelerator | Saving current state to /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results
+2026-12-10 13:20:27,836 | INFO | accelerate.checkpointing | Model weights saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/model.safetensors
+2026-12-10 13:20:27,844 | INFO | accelerate.checkpointing | Optimizer state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/optimizer.bin
+2026-12-10 13:20:27,845 | INFO | accelerate.checkpointing | Scheduler state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/scheduler.bin
+2026-12-10 13:20:27,857 | INFO | accelerate.checkpointing | Random states saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/random_states_0.pkl
+2026-12-10 13:48:40,654 | INFO | climatem.model.train_model_multi | The spatial spectra score is the best we have seen for all variables, I am in the if.
+2026-12-10 13:48:40,704 | INFO | climatem.model.train_model_multi | Best spatial spectra score: tensor([17.8970])
+2026-12-10 13:48:40,705 | INFO | climatem.model.train_model_multi | Saving the model, since the spatial spectra score is the best we have seen for all variables.
+2026-12-10 13:49:25,632 | INFO | climatem.model.train_model_multi | ****************************************************************************************
+2026-12-10 13:49:25,632 | INFO | climatem.model.train_model_multi | Plotting Iteration 40000
+2026-12-10 13:49:33,170 | INFO | accelerate.accelerator | Saving current state to /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results
+2026-12-10 13:49:33,178 | INFO | accelerate.checkpointing | Model weights saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/model.safetensors
+2026-12-10 13:49:33,187 | INFO | accelerate.checkpointing | Optimizer state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/optimizer.bin
+2026-12-10 13:49:33,188 | INFO | accelerate.checkpointing | Scheduler state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/scheduler.bin
+2026-12-10 13:49:33,190 | INFO | accelerate.checkpointing | Random states saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/random_states_0.pkl
+2026-12-10 14:17:48,434 | INFO | climatem.model.train_model_multi | The spatial spectra score is the best we have seen for all variables, I am in the if.
+2026-12-10 14:17:48,436 | INFO | climatem.model.train_model_multi | Best spatial spectra score: tensor([16.0744])
+2026-12-10 14:17:48,436 | INFO | climatem.model.train_model_multi | Saving the model, since the spatial spectra score is the best we have seen for all variables.
+2026-12-10 14:18:32,799 | INFO | climatem.model.train_model_multi | ****************************************************************************************
+2026-12-10 14:18:32,799 | INFO | climatem.model.train_model_multi | Plotting Iteration 60000
+2026-12-10 14:18:40,461 | INFO | accelerate.accelerator | Saving current state to /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results
+2026-12-10 14:18:40,474 | INFO | accelerate.checkpointing | Model weights saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/model.safetensors
+2026-12-10 14:18:40,483 | INFO | accelerate.checkpointing | Optimizer state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/optimizer.bin
+2026-12-10 14:18:40,484 | INFO | accelerate.checkpointing | Scheduler state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/scheduler.bin
+2026-12-10 14:18:40,486 | INFO | accelerate.checkpointing | Random states saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/random_states_0.pkl
+2026-12-10 14:47:45,200 | INFO | climatem.model.train_model_multi | ****************************************************************************************
+2026-12-10 14:47:45,201 | INFO | climatem.model.train_model_multi | Plotting Iteration 80000
+2026-12-10 14:47:52,815 | INFO | accelerate.accelerator | Saving current state to /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results
+2026-12-10 14:47:52,823 | INFO | accelerate.checkpointing | Model weights saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/model.safetensors
+2026-12-10 14:47:52,832 | INFO | accelerate.checkpointing | Optimizer state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/optimizer.bin
+2026-12-10 14:47:52,833 | INFO | accelerate.checkpointing | Scheduler state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/scheduler.bin
+2026-12-10 14:47:52,835 | INFO | accelerate.checkpointing | Random states saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/random_states_0.pkl
+2026-12-10 15:16:56,659 | INFO | climatem.model.train_model_multi | ****************************************************************************************
+2026-12-10 15:16:56,660 | INFO | climatem.model.train_model_multi | Plotting Iteration 100000
+2026-12-10 15:17:04,339 | INFO | accelerate.accelerator | Saving current state to /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results
+2026-12-10 15:17:04,348 | INFO | accelerate.checkpointing | Model weights saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/model.safetensors
+2026-12-10 15:17:04,357 | INFO | accelerate.checkpointing | Optimizer state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/optimizer.bin
+2026-12-10 15:17:04,358 | INFO | accelerate.checkpointing | Scheduler state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/scheduler.bin
+2026-12-10 15:17:04,361 | INFO | accelerate.checkpointing | Random states saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/random_states_0.pkl
+2026-12-10 15:27:45,781 | INFO | climatem.model.train_model_multi | Best valid loss: 4120.42236328125
+2026-12-10 15:28:32,561 | INFO | climatem.model.train_model_multi | Best valid loss: 4115.1474609375
+2026-12-10 15:29:23,535 | INFO | climatem.model.train_model_multi | Best valid loss: 4088.5771484375
+2026-12-10 15:31:05,706 | INFO | climatem.model.train_model_multi | Best valid loss: 4052.762451171875
+2026-12-10 15:31:56,691 | INFO | climatem.model.train_model_multi | Best valid loss: 4044.26953125
+2026-12-10 15:32:47,707 | INFO | climatem.model.train_model_multi | Best valid loss: 4040.72412109375
+2026-12-10 15:33:39,557 | INFO | climatem.model.train_model_multi | Best valid loss: 4021.31298828125
+2026-12-10 15:35:22,775 | INFO | climatem.model.train_model_multi | Best valid loss: 4015.79638671875
+2026-12-10 15:37:05,283 | INFO | climatem.model.train_model_multi | Best valid loss: 3981.457275390625
+2026-12-10 15:38:47,316 | INFO | climatem.model.train_model_multi | Best valid loss: 3969.775146484375
+2026-12-10 15:39:38,548 | INFO | climatem.model.train_model_multi | Best valid loss: 3960.8427734375
+2026-12-10 15:40:29,732 | INFO | climatem.model.train_model_multi | Best valid loss: 3947.79345703125
+2026-12-10 15:41:20,932 | INFO | climatem.model.train_model_multi | Best valid loss: 3940.267578125
+2026-12-10 15:43:54,281 | INFO | climatem.model.train_model_multi | Best valid loss: 3926.66943359375
+2026-12-10 15:45:28,314 | INFO | climatem.model.train_model_multi | The spatial spectra score is the best we have seen for all variables, I am in the if.
+2026-12-10 15:45:28,336 | INFO | climatem.model.train_model_multi | Best spatial spectra score: tensor([15.7805])
+2026-12-10 15:45:28,336 | INFO | climatem.model.train_model_multi | Saving the model, since the spatial spectra score is the best we have seen for all variables.
+2026-12-10 15:46:12,743 | INFO | climatem.model.train_model_multi | ****************************************************************************************
+2026-12-10 15:46:12,743 | INFO | climatem.model.train_model_multi | Plotting Iteration 120000
+2026-12-10 15:46:22,544 | INFO | accelerate.accelerator | Saving current state to /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results
+2026-12-10 15:46:22,556 | INFO | accelerate.checkpointing | Model weights saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/model.safetensors
+2026-12-10 15:46:22,566 | INFO | accelerate.checkpointing | Optimizer state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/optimizer.bin
+2026-12-10 15:46:22,567 | INFO | accelerate.checkpointing | Scheduler state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/scheduler.bin
+2026-12-10 15:46:22,569 | INFO | accelerate.checkpointing | Random states saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/random_states_0.pkl
+2026-12-10 15:46:31,087 | INFO | climatem.model.train_model_multi | Best valid loss: 3917.74169921875
+2026-12-10 15:47:22,095 | INFO | climatem.model.train_model_multi | Best valid loss: 3906.16015625
+2026-12-10 15:50:46,296 | INFO | climatem.model.train_model_multi | Best valid loss: 3891.8720703125
+2026-12-10 15:52:28,228 | INFO | climatem.model.train_model_multi | Best valid loss: 3885.368408203125
+2026-12-10 15:54:10,038 | INFO | climatem.model.train_model_multi | Best valid loss: 3883.090087890625
+2026-12-10 15:55:00,989 | INFO | climatem.model.train_model_multi | Best valid loss: 3873.68994140625
+2026-12-10 15:58:25,308 | INFO | climatem.model.train_model_multi | Best valid loss: 3865.528564453125
+2026-12-10 16:01:49,572 | INFO | climatem.model.train_model_multi | Best valid loss: 3858.125244140625
+2026-12-10 16:03:31,387 | INFO | climatem.model.train_model_multi | Best valid loss: 3853.6015625
+2026-12-10 16:05:13,333 | INFO | climatem.model.train_model_multi | Best valid loss: 3851.480712890625
+2026-12-10 16:06:55,212 | INFO | climatem.model.train_model_multi | Best valid loss: 3847.689697265625
+2026-12-10 16:07:46,175 | INFO | climatem.model.train_model_multi | Best valid loss: 3846.408447265625
+2026-12-10 16:08:37,340 | INFO | climatem.model.train_model_multi | Best valid loss: 3844.76708984375
+2026-12-10 16:12:52,869 | INFO | climatem.model.train_model_multi | Best valid loss: 3837.4033203125
+2026-12-10 16:14:43,831 | INFO | climatem.model.train_model_multi | The spatial spectra score is the best we have seen for all variables, I am in the if.
+2026-12-10 16:14:43,832 | INFO | climatem.model.train_model_multi | Best spatial spectra score: tensor([15.3294])
+2026-12-10 16:14:43,832 | INFO | climatem.model.train_model_multi | Saving the model, since the spatial spectra score is the best we have seen for all variables.
+2026-12-10 16:15:28,262 | INFO | climatem.model.train_model_multi | ****************************************************************************************
+2026-12-10 16:15:28,262 | INFO | climatem.model.train_model_multi | Plotting Iteration 140000
+2026-12-10 16:15:36,126 | INFO | accelerate.accelerator | Saving current state to /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results
+2026-12-10 16:15:36,136 | INFO | accelerate.checkpointing | Model weights saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/model.safetensors
+2026-12-10 16:15:36,146 | INFO | accelerate.checkpointing | Optimizer state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/optimizer.bin
+2026-12-10 16:15:36,147 | INFO | accelerate.checkpointing | Scheduler state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/scheduler.bin
+2026-12-10 16:15:36,149 | INFO | accelerate.checkpointing | Random states saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/random_states_0.pkl
+2026-12-10 16:16:18,802 | INFO | climatem.model.train_model_multi | Best valid loss: 3836.49267578125
+2026-12-10 16:17:09,870 | INFO | climatem.model.train_model_multi | Best valid loss: 3835.93408203125
+2026-12-10 16:21:26,297 | INFO | climatem.model.train_model_multi | Best valid loss: 3831.85888671875
+2026-12-10 16:24:00,139 | INFO | climatem.model.train_model_multi | Best valid loss: 3831.503662109375
+2026-12-10 16:27:24,633 | INFO | climatem.model.train_model_multi | Best valid loss: 3830.81884765625
+2026-12-10 16:29:06,449 | INFO | climatem.model.train_model_multi | Best valid loss: 3823.342529296875
+2026-12-10 16:39:18,500 | INFO | climatem.model.train_model_multi | Best valid loss: 3818.557861328125
+2026-12-10 16:44:00,326 | INFO | climatem.model.train_model_multi | The spatial spectra score is the best we have seen for all variables, I am in the if.
+2026-12-10 16:44:00,337 | INFO | climatem.model.train_model_multi | Best spatial spectra score: tensor([14.7655])
+2026-12-10 16:44:00,337 | INFO | climatem.model.train_model_multi | Saving the model, since the spatial spectra score is the best we have seen for all variables.
+2026-12-10 16:44:45,048 | INFO | climatem.model.train_model_multi | ****************************************************************************************
+2026-12-10 16:44:45,048 | INFO | climatem.model.train_model_multi | Plotting Iteration 160000
+2026-12-10 16:44:52,793 | INFO | accelerate.accelerator | Saving current state to /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results
+2026-12-10 16:44:52,804 | INFO | accelerate.checkpointing | Model weights saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/model.safetensors
+2026-12-10 16:44:52,813 | INFO | accelerate.checkpointing | Optimizer state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/optimizer.bin
+2026-12-10 16:44:52,814 | INFO | accelerate.checkpointing | Scheduler state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/scheduler.bin
+2026-12-10 16:44:52,816 | INFO | accelerate.checkpointing | Random states saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/random_states_0.pkl
+2026-12-10 16:48:43,339 | INFO | climatem.model.train_model_multi | Best valid loss: 3818.24951171875
+2026-12-10 16:49:34,568 | INFO | climatem.model.train_model_multi | Best valid loss: 3817.5341796875
+2026-12-10 16:51:17,292 | INFO | climatem.model.train_model_multi | Best valid loss: 3815.93603515625
+2026-12-10 16:58:06,977 | INFO | climatem.model.train_model_multi | Best valid loss: 3815.27734375
+2026-12-10 16:58:58,122 | INFO | climatem.model.train_model_multi | Best valid loss: 3813.873046875
+2026-12-10 17:01:31,460 | INFO | climatem.model.train_model_multi | Best valid loss: 3810.9892578125
+2026-12-10 17:04:55,936 | INFO | climatem.model.train_model_multi | Best valid loss: 3807.82373046875
+2026-12-10 17:05:47,187 | INFO | climatem.model.train_model_multi | Best valid loss: 3805.83154296875
+2026-12-10 17:14:06,036 | INFO | climatem.model.train_model_multi | ****************************************************************************************
+2026-12-10 17:14:06,036 | INFO | climatem.model.train_model_multi | Plotting Iteration 180000
+2026-12-10 17:14:13,475 | INFO | accelerate.accelerator | Saving current state to /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results
+2026-12-10 17:14:13,490 | INFO | accelerate.checkpointing | Model weights saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/model.safetensors
+2026-12-10 17:14:13,499 | INFO | accelerate.checkpointing | Optimizer state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/optimizer.bin
+2026-12-10 17:14:13,500 | INFO | accelerate.checkpointing | Scheduler state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/scheduler.bin
+2026-12-10 17:14:13,503 | INFO | accelerate.checkpointing | Random states saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/random_states_0.pkl
+2026-12-10 17:16:54,022 | INFO | climatem.model.train_model_multi | Best valid loss: 3805.7099609375
+2026-12-10 17:21:59,097 | INFO | climatem.model.train_model_multi | Best valid loss: 3801.353515625
+2026-12-10 17:29:36,912 | INFO | climatem.model.train_model_multi | Best valid loss: 3798.03076171875
+2026-12-10 17:43:18,855 | INFO | climatem.model.train_model_multi | ****************************************************************************************
+2026-12-10 17:43:18,855 | INFO | climatem.model.train_model_multi | Plotting Iteration 200000
+2026-12-10 17:43:26,321 | INFO | accelerate.accelerator | Saving current state to /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results
+2026-12-10 17:43:26,329 | INFO | accelerate.checkpointing | Model weights saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/model.safetensors
+2026-12-10 17:43:26,338 | INFO | accelerate.checkpointing | Optimizer state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/optimizer.bin
+2026-12-10 17:43:26,339 | INFO | accelerate.checkpointing | Scheduler state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/scheduler.bin
+2026-12-10 17:43:26,341 | INFO | accelerate.checkpointing | Random states saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/random_states_0.pkl
+2026-12-10 17:44:08,667 | INFO | climatem.model.train_model_multi | Best valid loss: 3797.579345703125
+2026-12-10 17:54:18,147 | INFO | climatem.model.train_model_multi | Best valid loss: 3797.39306640625
+2026-12-10 18:04:28,040 | INFO | climatem.model.train_model_multi | Best valid loss: 3793.78662109375
+2026-12-10 18:06:09,908 | INFO | climatem.model.train_model_multi | Best valid loss: 3790.297607421875
+2026-12-10 18:11:44,295 | INFO | climatem.model.train_model_multi | The spatial spectra score is the best we have seen for all variables, I am in the if.
+2026-12-10 18:11:44,319 | INFO | climatem.model.train_model_multi | Best spatial spectra score: tensor([13.5741])
+2026-12-10 18:11:44,319 | INFO | climatem.model.train_model_multi | Saving the model, since the spatial spectra score is the best we have seen for all variables.
+2026-12-10 18:12:30,140 | INFO | climatem.model.train_model_multi | ****************************************************************************************
+2026-12-10 18:12:30,141 | INFO | climatem.model.train_model_multi | Plotting Iteration 220000
+2026-12-10 18:12:37,602 | INFO | accelerate.accelerator | Saving current state to /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results
+2026-12-10 18:12:37,615 | INFO | accelerate.checkpointing | Model weights saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/model.safetensors
+2026-12-10 18:12:37,624 | INFO | accelerate.checkpointing | Optimizer state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/optimizer.bin
+2026-12-10 18:12:37,625 | INFO | accelerate.checkpointing | Scheduler state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/scheduler.bin
+2026-12-10 18:12:37,770 | INFO | accelerate.checkpointing | Random states saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/random_states_0.pkl
+2026-12-10 18:22:23,663 | INFO | climatem.model.train_model_multi | Best valid loss: 3789.5517578125
+2026-12-10 18:30:02,638 | INFO | climatem.model.train_model_multi | Best valid loss: 3788.1396484375
+2026-12-10 18:32:35,431 | INFO | climatem.model.train_model_multi | Best valid loss: 3786.287353515625
+2026-12-10 18:35:08,324 | INFO | climatem.model.train_model_multi | Best valid loss: 3784.70068359375
+2026-12-10 18:41:45,846 | INFO | climatem.model.train_model_multi | ****************************************************************************************
+2026-12-10 18:41:45,846 | INFO | climatem.model.train_model_multi | Plotting Iteration 240000
+2026-12-10 18:41:53,301 | INFO | accelerate.accelerator | Saving current state to /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results
+2026-12-10 18:41:53,310 | INFO | accelerate.checkpointing | Model weights saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/model.safetensors
+2026-12-10 18:41:53,318 | INFO | accelerate.checkpointing | Optimizer state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/optimizer.bin
+2026-12-10 18:41:53,319 | INFO | accelerate.checkpointing | Scheduler state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/scheduler.bin
+2026-12-10 18:41:53,321 | INFO | accelerate.checkpointing | Random states saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/random_states_0.pkl
+2026-12-10 18:56:30,266 | INFO | climatem.model.train_model_multi | Best valid loss: 3783.450927734375
+2026-12-10 19:04:10,808 | INFO | climatem.model.train_model_multi | Best valid loss: 3779.150146484375
+2026-12-10 19:11:02,786 | INFO | climatem.model.train_model_multi | ****************************************************************************************
+2026-12-10 19:11:02,787 | INFO | climatem.model.train_model_multi | Plotting Iteration 260000
+2026-12-10 19:11:10,304 | INFO | accelerate.accelerator | Saving current state to /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results
+2026-12-10 19:11:10,312 | INFO | accelerate.checkpointing | Model weights saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/model.safetensors
+2026-12-10 19:11:10,321 | INFO | accelerate.checkpointing | Optimizer state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/optimizer.bin
+2026-12-10 19:11:10,322 | INFO | accelerate.checkpointing | Scheduler state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/scheduler.bin
+2026-12-10 19:11:10,324 | INFO | accelerate.checkpointing | Random states saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/random_states_0.pkl
+2026-12-10 19:35:43,912 | INFO | climatem.model.train_model_multi | Best valid loss: 3779.031982421875
+2026-12-10 19:40:23,068 | INFO | climatem.model.train_model_multi | ****************************************************************************************
+2026-12-10 19:40:23,068 | INFO | climatem.model.train_model_multi | Plotting Iteration 280000
+2026-12-10 19:40:30,636 | INFO | accelerate.accelerator | Saving current state to /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results
+2026-12-10 19:40:30,650 | INFO | accelerate.checkpointing | Model weights saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/model.safetensors
+2026-12-10 19:40:30,659 | INFO | accelerate.checkpointing | Optimizer state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/optimizer.bin
+2026-12-10 19:40:30,660 | INFO | accelerate.checkpointing | Scheduler state saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/scheduler.bin
+2026-12-10 19:40:30,662 | INFO | accelerate.checkpointing | Random states saved in /network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/training_results/random_states_0.pkl
+2026-12-10 19:43:29,268 | INFO | climatem.model.train_model_multi | Best valid loss: 3778.237060546875
+2026-12-10 19:45:11,526 | INFO | climatem.model.train_model_multi | Best valid loss: 3777.869384765625
+2026-12-10 19:54:33,483 | INFO | climatem.model.train_model_multi | Best valid loss: 3775.135986328125
+2026-12-10 19:59:39,222 | INFO | climatem.model.train_model_multi | Best valid loss: 3772.64013671875
+2026-12-10 20:08:51,065 | INFO | climatem.model.train_model_multi | Thresholding ================
+2026-12-10 20:08:59,842 | INFO | climatem.model.train_model_multi | ****************************************************************************************
+2026-12-10 20:08:59,842 | INFO | __main__ | Model is in train mode

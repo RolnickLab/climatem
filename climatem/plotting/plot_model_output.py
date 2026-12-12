@@ -104,6 +104,30 @@ class Plotter:
         self.gt_w = data_loader.gt_w
         self.gt_graph = data_loader.gt_dag
 
+    def save_learning_curves(self, learner):
+        """
+        Write the numbers behind the learning-curve pictures to ``plots/learning_curves.npz``.
+
+        Thesis opt-in (``plot_params.save_curves``, default off). One array per curve, one value per logging
+        step, plus the current iteration. The file is rewritten at every plotting step. The pictures themselves
+        are not changed. A failure here must never stop a training, so it is only logged.
+        """
+        try:
+            curves = {}
+            for name, values in vars(learner).items():
+                if not (name.endswith("_list") or name.endswith("_tt")) or not isinstance(values, list) or not values:
+                    continue
+                try:
+                    curves[name] = np.asarray([float(v) for v in values], dtype=np.float64)
+                except (TypeError, ValueError, RuntimeError):
+                    continue  # lists of vectors (one value per latent) are not curves
+            curves["iteration"] = np.asarray(int(learner.iteration))
+            tmp = learner.plots_path / "learning_curves_tmp.npz"
+            np.savez(tmp, **curves)
+            os.replace(tmp, learner.plots_path / "learning_curves.npz")
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"save_curves: could not write learning_curves.npz ({e})")
+
     def plot(self, learner, save=False):
         """
         Main plotting function.
@@ -116,6 +140,9 @@ class Plotter:
 
         if save:
             self.save(learner)
+
+        if getattr(learner.plot_params, "save_curves", False):
+            self.save_learning_curves(learner)
 
         # plot learning curves
         if learner.latent:
@@ -305,6 +332,9 @@ class Plotter:
 
         if save:
             self.save(learner)
+
+        if getattr(learner.plot_params, "save_curves", False):
+            self.save_learning_curves(learner)
 
         # plot learning curves
         if learner.latent:

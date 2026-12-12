@@ -1,0 +1,62 @@
+{
+ "C_s1_260k": {
+  "rollout_dir": "/network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed1/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125022/rollouts/bs_1_np_20_npp_50_t_1027_sc_pz2mu_temp_True_iter260000_custom-ch4fix",
+  "months": 1027,
+  "years": 85,
+  "pred_K_y1-10": 0.826325535774231,
+  "true_K_y1-10": 0.8145126104354858,
+  "ratio_y1-10": 1.014503002166748,
+  "pred_K_y11-20": 1.0206711292266846,
+  "true_K_y11-20": 1.0324628353118896,
+  "ratio_y11-20": 0.9885790348052979,
+  "pred_K_y41-50": 1.75813889503479,
+  "true_K_y41-50": 1.6838382482528687,
+  "ratio_y41-50": 1.0441257953643799,
+  "rmse_annual_K": 0.2706376016139984
+ },
+ "C_s1_300k": {
+  "rollout_dir": "/network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed1/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125022/rollouts/bs_1_np_20_npp_50_t_1027_sc_pz2mu_temp_True_iter300000_custom-ch4fix",
+  "months": 1027,
+  "years": 85,
+  "pred_K_y1-10": 0.8688899278640747,
+  "true_K_y1-10": 0.8145126104354858,
+  "ratio_y1-10": 1.066760540008545,
+  "pred_K_y11-20": 1.0783764123916626,
+  "true_K_y11-20": 1.0324628353118896,
+  "ratio_y11-20": 1.044469952583313,
+  "pred_K_y41-50": 1.8033380508422852,
+  "true_K_y41-50": 1.6838382482528687,
+  "ratio_y41-50": 1.070968747138977,
+  "rmse_annual_K": 0.2626732885837555
+ },
+ "C_s2_260k": {
+  "rollout_dir": "/network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/rollouts/bs_1_np_20_npp_50_t_1027_sc_pz2mu_temp_True_iter260000_custom-ch4fix",
+  "months": 1027,
+  "years": 85,
+  "pred_K_y1-10": 0.8476616144180298,
+  "true_K_y1-10": 0.8145126104354858,
+  "ratio_y1-10": 1.0406979322433472,
+  "pred_K_y11-20": 1.0474681854248047,
+  "true_K_y11-20": 1.0324628353118896,
+  "ratio_y11-20": 1.014533519744873,
+  "pred_K_y41-50": 1.7720584869384766,
+  "true_K_y41-50": 1.6838382482528687,
+  "ratio_y41-50": 1.0523923635482788,
+  "rmse_annual_K": 0.18972094357013702
+ },
+ "C_s2_300k": {
+  "rollout_dir": "/network/scratch/i/ilija.trajkovic/results/shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124/rollouts/bs_1_np_20_npp_50_t_1027_sc_pz2mu_temp_True_iter300000_custom-ch4fix",
+  "months": 1027,
+  "years": 85,
+  "pred_K_y1-10": 0.6577919721603394,
+  "true_K_y1-10": 0.8145126104354858,
+  "ratio_y1-10": 0.8075896501541138,
+  "pred_K_y11-20": 0.8350089192390442,
+  "true_K_y11-20": 1.0324628353118896,
+  "ratio_y11-20": 0.8087544441223145,
+  "pred_K_y41-50": 1.5457513332366943,
+  "true_K_y41-50": 1.6838382482528687,
+  "ratio_y41-50": 0.9179927706718445,
+  "rmse_annual_K": 0.36475762724876404
+ }
+}

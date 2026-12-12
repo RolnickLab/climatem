@@ -1,0 +1,6 @@
+12184176 B_now_seed1 4x 400000 factor 0.957
+12184177 B_now_seed1 ssp370 400000 factor 0.957
+12184178 B_now_seed1 co2fix 400000 factor 0.957
+12184179 B_now_seed2 4x 400000 factor 0.96
+12184180 B_now_seed2 ssp370 400000 factor 0.96
+12184181 B_now_seed2 co2fix 400000 factor 0.96

@@ -1,0 +1,8 @@
+12156607 attention_B_extra_seed1
+12156608 attention_B_phys_extra_seed1
+12156609 shan_baseline_extra_seed1
+12156610 attention_B_phys_seed1
+12156611 attention_B_extra_seed2
+12156612 attention_B_phys_extra_seed2
+12156613 shan_baseline_extra_seed2
+12156614 attention_B_phys_seed2

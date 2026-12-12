@@ -234,6 +234,7 @@ class HierarchicalLatentTSDCD(nn.Module):
         global_to_map: str = "none",  # thesis opt-in: "offset" adds w[pixel] * z2_t to the decoded map (w init 0)
         forcing_response: str = "free",  # thesis opt-in: "physics" = fixed log/sqrt forcing shape in the attention
         aerosol_response_target: str = "global",  # thesis opt-in: "local" = aerosol ocean response to the local latents
+        forcing_response_per_gas: bool = False,  # thesis opt-in: with "ebm", one learned strength per gas
         physics_co2=None,  # [norm mean, norm std, pre-industrial raw] of co2mass, needed for "physics"
         physics_ch4=None,  # same for ch4global
         **args,
@@ -470,6 +471,7 @@ class HierarchicalLatentTSDCD(nn.Module):
                 memory_labels=forcing_memory_labels,
                 forcing_response=forcing_response,
                 aerosol_target=aerosol_response_target,
+                ebm_per_gas=forcing_response_per_gas,
                 physics_co2=physics_co2,
                 physics_ch4=physics_ch4,
             )

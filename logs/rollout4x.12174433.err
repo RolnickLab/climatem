@@ -1,0 +1,83 @@
+The following modules were not unloaded:
+  (Use "module --force purge" to unload all):
+
+  1) Mila
+[=== Module cudatoolkit/12.4.1 loaded ===]
+[=== Module python/3.10 loaded ===]
+The following values were not passed to `accelerate launch` and had defaults used instead:
+	`--mixed_precision` was set to a value of `'no'`
+	`--dynamo_backend` was set to a value of `'no'`
+To avoid this warning pass in values for each of the problematic parameters or run `accelerate config`.
+/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/accelerate/accelerator.py:443: UserWarning: `log_with=wandb` was passed but no supported trackers are currently installed.
+  warnings.warn(f"`log_with={log_with}` was passed but no supported trackers are currently installed.")
+/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/torch/__init__.py:1144: UserWarning: torch.set_default_tensor_type() is deprecated as of PyTorch 2.1, please use torch.set_default_dtype() and torch.set_default_device() as alternatives. (Triggered internally at ../torch/csrc/tensor/python_tensor.cpp:432.)
+  _C._set_default_tensor_type(t)
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/dask/array/core.py:133: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  c = np.asarray(c)
+  0%|          | 0/6192 [00:00<?, ?it/s]  5%|▌         | 312/6192 [00:00<00:01, 3112.07it/s] 10%|█         | 635/6192 [00:00<00:01, 3176.52it/s] 15%|█▌        | 958/6192 [00:00<00:01, 3196.51it/s] 21%|██        | 1281/6192 [00:00<00:01, 3208.76it/s] 26%|██▌       | 1604/6192 [00:00<00:01, 3215.23it/s] 31%|███       | 1928/6192 [00:00<00:01, 3220.75it/s] 36%|███▋      | 2253/6192 [00:00<00:01, 3227.21it/s] 42%|████▏     | 2578/6192 [00:00<00:01, 3232.38it/s] 47%|████▋     | 2902/6192 [00:00<00:01, 3233.95it/s] 52%|█████▏    | 3226/6192 [00:01<00:00, 3235.52it/s] 57%|█████▋    | 3552/6192 [00:01<00:00, 3241.06it/s] 63%|██████▎   | 3878/6192 [00:01<00:00, 3243.79it/s] 68%|██████▊   | 4203/6192 [00:01<00:00, 3244.78it/s] 73%|███████▎  | 4529/6192 [00:01<00:00, 3246.46it/s] 78%|███████▊  | 4854/6192 [00:01<00:00, 3244.26it/s] 84%|████████▎ | 5179/6192 [00:01<00:00, 3244.51it/s] 89%|████████▉ | 5504/6192 [00:01<00:00, 3244.29it/s] 94%|█████████▍| 5829/6192 [00:01<00:00, 3241.71it/s] 99%|█████████▉| 6154/6192 [00:01<00:00, 3243.27it/s]100%|██████████| 6192/6192 [00:01<00:00, 3231.77it/s]
+  0%|          | 0/6012 [00:00<?, ?it/s]  5%|▌         | 325/6012 [00:00<00:01, 3246.20it/s] 11%|█         | 651/6012 [00:00<00:01, 3251.73it/s] 16%|█▋        | 977/6012 [00:00<00:01, 3249.36it/s] 22%|██▏       | 1302/6012 [00:00<00:01, 3247.74it/s] 27%|██▋       | 1627/6012 [00:00<00:01, 3245.28it/s] 32%|███▏      | 1952/6012 [00:00<00:01, 3244.98it/s] 38%|███▊      | 2277/6012 [00:00<00:01, 3245.10it/s] 43%|████▎     | 2602/6012 [00:00<00:01, 3246.01it/s] 49%|████▊     | 2928/6012 [00:00<00:00, 3247.47it/s] 54%|█████▍    | 3253/6012 [00:01<00:00, 3245.91it/s] 60%|█████▉    | 3578/6012 [00:01<00:00, 3245.35it/s] 65%|██████▍   | 3903/6012 [00:01<00:00, 3242.42it/s] 70%|███████   | 4228/6012 [00:01<00:00, 3243.15it/s] 76%|███████▌  | 4553/6012 [00:01<00:00, 3244.32it/s] 81%|████████  | 4879/6012 [00:01<00:00, 3246.22it/s] 87%|████████▋ | 5205/6012 [00:01<00:00, 3247.71it/s] 92%|█████████▏| 5531/6012 [00:01<00:00, 3250.25it/s] 97%|█████████▋| 5857/6012 [00:01<00:00, 3250.20it/s]100%|██████████| 6012/6012 [00:01<00:00, 3246.41it/s]
+  0%|          | 0/5940 [00:00<?, ?it/s]  5%|▌         | 324/5940 [00:00<00:01, 3237.65it/s] 11%|█         | 649/5940 [00:00<00:01, 3244.17it/s] 16%|█▋        | 974/5940 [00:00<00:01, 3246.04it/s] 22%|██▏       | 1299/5940 [00:00<00:01, 3247.13it/s] 27%|██▋       | 1625/5940 [00:00<00:01, 3248.58it/s] 33%|███▎      | 1950/5940 [00:00<00:01, 3247.62it/s] 38%|███▊      | 2276/5940 [00:00<00:01, 3248.52it/s] 44%|████▍     | 2601/5940 [00:00<00:01, 3248.91it/s] 49%|████▉     | 2927/5940 [00:00<00:00, 3250.26it/s] 55%|█████▍    | 3253/5940 [00:01<00:00, 3247.74it/s] 60%|██████    | 3578/5940 [00:01<00:00, 3245.74it/s] 66%|██████▌   | 3903/5940 [00:01<00:00, 3246.36it/s] 71%|███████   | 4228/5940 [00:01<00:00, 3246.12it/s] 77%|███████▋  | 4553/5940 [00:01<00:00, 3244.70it/s] 82%|████████▏ | 4878/5940 [00:01<00:00, 3245.14it/s] 88%|████████▊ | 5204/5940 [00:01<00:00, 3246.75it/s] 93%|█████████▎| 5530/5940 [00:01<00:00, 3248.19it/s] 99%|█████████▊| 5855/5940 [00:01<00:00, 3247.65it/s]100%|██████████| 5940/5940 [00:01<00:00, 3246.79it/s]
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/data_loader/climate_dataset.py:257: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  temp_data = xr.open_mfdataset(
+/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/dask/array/core.py:133: SerializationWarning: Unable to decode time axis into full numpy.datetime64[ns] objects, continuing using cftime.datetime objects instead, reason: dates out of range. To silence this warning use a coarser resolution 'time_unit' or specify 'use_cftime=True'.
+  c = np.asarray(c)
+  0%|          | 0/3096 [00:00<?, ?it/s] 10%|█         | 324/3096 [00:00<00:00, 3230.01it/s] 21%|██        | 648/3096 [00:00<00:00, 3231.38it/s] 31%|███▏      | 972/3096 [00:00<00:00, 3231.52it/s] 42%|████▏     | 1296/3096 [00:00<00:00, 3233.04it/s] 52%|█████▏    | 1620/3096 [00:00<00:00, 3230.70it/s] 63%|██████▎   | 1944/3096 [00:00<00:00, 3232.63it/s] 73%|███████▎  | 2268/3096 [00:00<00:00, 3232.99it/s] 84%|████████▍ | 2593/3096 [00:00<00:00, 3237.98it/s] 94%|█████████▍| 2917/3096 [00:00<00:00, 3236.52it/s]100%|██████████| 3096/3096 [00:00<00:00, 3234.28it/s]
+  0%|          | 0/6012 [00:00<?, ?it/s]  5%|▌         | 325/6012 [00:00<00:01, 3247.34it/s] 11%|█         | 651/6012 [00:00<00:01, 3249.70it/s] 16%|█▌        | 976/6012 [00:00<00:01, 3249.01it/s] 22%|██▏       | 1301/6012 [00:00<00:01, 3248.81it/s] 27%|██▋       | 1626/6012 [00:00<00:01, 3247.64it/s] 32%|███▏      | 1951/6012 [00:00<00:01, 3247.91it/s] 38%|███▊      | 2276/6012 [00:00<00:01, 3248.02it/s] 43%|████▎     | 2601/6012 [00:00<00:01, 3238.46it/s] 49%|████▊     | 2927/6012 [00:00<00:00, 3242.41it/s] 54%|█████▍    | 3253/6012 [00:01<00:00, 3245.22it/s] 60%|█████▉    | 3579/6012 [00:01<00:00, 3248.50it/s] 65%|██████▍   | 3905/6012 [00:01<00:00, 3249.47it/s] 70%|███████   | 4230/6012 [00:01<00:00, 3248.12it/s] 76%|███████▌  | 4556/6012 [00:01<00:00, 3250.39it/s] 81%|████████  | 4882/6012 [00:01<00:00, 3248.83it/s] 87%|████████▋ | 5207/6012 [00:01<00:00, 3247.86it/s] 92%|█████████▏| 5533/6012 [00:01<00:00, 3248.66it/s] 97%|█████████▋| 5859/6012 [00:01<00:00, 3249.41it/s]100%|██████████| 6012/6012 [00:01<00:00, 3247.29it/s]
+Traceback (most recent call last):
+  File "/home/mila/i/ilija.trajkovic/projects/climatem/thesis/scripts/rollout_bf.py", line 1812, in <module>
+    final_picontrol_particles = main(experiment_params, data_params, train_params, model_params, optim_params,
+  File "/home/mila/i/ilija.trajkovic/projects/climatem/thesis/scripts/rollout_bf.py", line 495, in main
+    model = HierarchicalLatentTSDCD(
+  File "/home/mila/i/ilija.trajkovic/projects/climatem/thesis/scripts/rollout_bf.py", line 395, in __init__
+    super().__init__(**kwargs)
+  File "/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/model/tsdcd_latent_hierarchy_raw.py", line 354, in __init__
+    self.autoencoder = NonLinearAutoEncoderUniqueMLP_noloop(
+  File "/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/model/tsdcd_latent_hierarchy_raw.py", line 1279, in __init__
+    super().__init__(d, d_x, d_z, num_hidden, num_layer, tied, gt_w)
+  File "/home/mila/i/ilija.trajkovic/projects/climatem/thesis/climatem/model/tsdcd_latent_hierarchy_raw.py", line 1232, in __init__
+    unif = (1 - 0.4) * torch.rand(size=(d, d_x, d_z)) + 0.2
+RuntimeError: CUDA error: CUDA-capable device(s) is/are busy or unavailable
+CUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.
+For debugging consider passing CUDA_LAUNCH_BLOCKING=1
+Compile with `TORCH_USE_CUDA_DSA` to enable device-side assertions.
+
+Traceback (most recent call last):
+  File "/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/bin/accelerate", line 8, in <module>
+    sys.exit(main())
+  File "/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/accelerate/commands/accelerate_cli.py", line 48, in main
+    args.func(args)
+  File "/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/accelerate/commands/launch.py", line 1168, in launch_command
+    simple_launcher(args)
+  File "/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/lib/python3.10/site-packages/accelerate/commands/launch.py", line 763, in simple_launcher
+    raise subprocess.CalledProcessError(returncode=process.returncode, cmd=cmd)
+subprocess.CalledProcessError: Command '['/home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/bin/python', 'rollout_bf.py', '--config-path', 'params.json', '--exp-id', 'shan_baseline_extra_mumax_seed2/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261210_125124', '--iter-id', '300000', '--hp', 'data_params.x4_model=NorESM2-LM', '--hp', 'data_params.x4_data_dir=/network/scratch/i/ilija.trajkovic/cmip6_extra/CMIP6', '--rollout-scenarios', 'ssp370', '--freeze-spatial-forcings']' returned non-zero exit status 1.

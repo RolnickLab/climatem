@@ -1,0 +1,10 @@
+curve,year1_K,years1-10_K,years11-20_K,years41-50_K,share_of_years41-50_reached_in_year1
+NorESM2-LM,1.43,2.68,3.26,3.05,0.47
+FaIR ocean, our fit,0.87,2.31,2.79,2.93,0.30
+Shan's model (has to learn the response),1.37,1.62,1.78,1.77,0.77
+attention version (has to learn the response),1.38,1.28,1.34,1.28,1.08
+warming curves as input, one strength, 3 seeds (response given) s1,0.89,2.41,2.86,3.02,0.30
+warming curves as input, one strength, 3 seeds (response given) s2,0.56,2.23,3.70,3.76,0.15
+warming curves as input, one strength, 3 seeds (response given) s3,0.74,2.33,3.07,3.18,0.23
+warming curves as input, one strength per gas, aerosol inputs, extra runs, 2 seeds s1,1.24,2.61,3.05,3.16,0.39
+warming curves as input, one strength per gas, aerosol inputs, extra runs, 2 seeds s2,1.09,2.43,3.02,3.08,0.36

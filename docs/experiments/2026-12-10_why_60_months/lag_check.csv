@@ -1,0 +1,67 @@
+runs,gases in the fit,age of the gas value (years),error of the fit (K),a,b
+greenhouse gases only (hist-GHG + ssp245-GHG),co2,0,0.1638,2.625,nan
+greenhouse gases only (hist-GHG + ssp245-GHG),co2,1,0.1636,2.636,nan
+greenhouse gases only (hist-GHG + ssp245-GHG),co2,2,0.1637,2.647,nan
+greenhouse gases only (hist-GHG + ssp245-GHG),co2,3,0.1638,2.659,nan
+greenhouse gases only (hist-GHG + ssp245-GHG),co2,4,0.1640,2.671,nan
+greenhouse gases only (hist-GHG + ssp245-GHG),co2,5,0.1646,2.683,nan
+greenhouse gases only (hist-GHG + ssp245-GHG),co2,7,0.1659,2.709,nan
+greenhouse gases only (hist-GHG + ssp245-GHG),co2,10,0.1686,2.752,nan
+greenhouse gases only (hist-GHG + ssp245-GHG),co2,15,0.1740,2.836,nan
+greenhouse gases only (hist-GHG + ssp245-GHG),co2,20,0.1815,2.934,nan
+greenhouse gases only (hist-GHG + ssp245-GHG),co2,30,0.1980,3.183,nan
+greenhouse gases only (hist-GHG + ssp245-GHG),co2 + ch4,0,0.1632,2.550,0.125
+greenhouse gases only (hist-GHG + ssp245-GHG),co2 + ch4,1,0.1626,2.538,0.162
+greenhouse gases only (hist-GHG + ssp245-GHG),co2 + ch4,2,0.1622,2.524,0.199
+greenhouse gases only (hist-GHG + ssp245-GHG),co2 + ch4,3,0.1617,2.512,0.235
+greenhouse gases only (hist-GHG + ssp245-GHG),co2 + ch4,4,0.1613,2.499,0.271
+greenhouse gases only (hist-GHG + ssp245-GHG),co2 + ch4,5,0.1611,2.485,0.308
+greenhouse gases only (hist-GHG + ssp245-GHG),co2 + ch4,7,0.1607,2.458,0.380
+greenhouse gases only (hist-GHG + ssp245-GHG),co2 + ch4,10,0.1603,2.417,0.485
+greenhouse gases only (hist-GHG + ssp245-GHG),co2 + ch4,15,0.1599,2.347,0.657
+greenhouse gases only (hist-GHG + ssp245-GHG),co2 + ch4,20,0.1612,2.270,0.827
+greenhouse gases only (hist-GHG + ssp245-GHG),co2 + ch4,30,0.1649,2.072,1.193
+usual runs (historical + ssp126, historical + ssp245),co2,0,0.1872,2.832,nan
+usual runs (historical + ssp126, historical + ssp245),co2,1,0.1847,2.842,nan
+usual runs (historical + ssp126, historical + ssp245),co2,2,0.1825,2.851,nan
+usual runs (historical + ssp126, historical + ssp245),co2,3,0.1806,2.861,nan
+usual runs (historical + ssp126, historical + ssp245),co2,4,0.1789,2.871,nan
+usual runs (historical + ssp126, historical + ssp245),co2,5,0.1774,2.881,nan
+usual runs (historical + ssp126, historical + ssp245),co2,7,0.1749,2.902,nan
+usual runs (historical + ssp126, historical + ssp245),co2,10,0.1730,2.935,nan
+usual runs (historical + ssp126, historical + ssp245),co2,15,0.1766,2.994,nan
+usual runs (historical + ssp126, historical + ssp245),co2,20,0.1850,3.061,nan
+usual runs (historical + ssp126, historical + ssp245),co2,30,0.2111,3.226,nan
+usual runs (historical + ssp126, historical + ssp245),co2 + ch4,0,0.1620,3.244,-0.763
+usual runs (historical + ssp126, historical + ssp245),co2 + ch4,1,0.1626,3.233,-0.714
+usual runs (historical + ssp126, historical + ssp245),co2 + ch4,2,0.1635,3.222,-0.665
+usual runs (historical + ssp126, historical + ssp245),co2 + ch4,3,0.1644,3.209,-0.614
+usual runs (historical + ssp126, historical + ssp245),co2 + ch4,4,0.1654,3.195,-0.563
+usual runs (historical + ssp126, historical + ssp245),co2 + ch4,5,0.1663,3.179,-0.510
+usual runs (historical + ssp126, historical + ssp245),co2 + ch4,7,0.1682,3.144,-0.401
+usual runs (historical + ssp126, historical + ssp245),co2 + ch4,10,0.1707,3.086,-0.238
+usual runs (historical + ssp126, historical + ssp245),co2 + ch4,15,0.1765,2.964,0.044
+usual runs (historical + ssp126, historical + ssp245),co2 + ch4,20,0.1815,2.820,0.324
+usual runs (historical + ssp126, historical + ssp245),co2 + ch4,30,0.1902,2.456,0.891
+all three together,co2,0,0.1813,2.750,nan
+all three together,co2,1,0.1795,2.760,nan
+all three together,co2,2,0.1780,2.771,nan
+all three together,co2,3,0.1767,2.782,nan
+all three together,co2,4,0.1755,2.793,nan
+all three together,co2,5,0.1746,2.804,nan
+all three together,co2,7,0.1733,2.827,nan
+all three together,co2,10,0.1727,2.865,nan
+all three together,co2,15,0.1765,2.934,nan
+all three together,co2,20,0.1843,3.013,nan
+all three together,co2,30,0.2069,3.210,nan
+all three together,co2 + ch4,0,0.1705,3.041,-0.515
+all three together,co2 + ch4,1,0.1706,3.029,-0.469
+all three together,co2 + ch4,2,0.1707,3.017,-0.423
+all three together,co2 + ch4,3,0.1709,3.004,-0.377
+all three together,co2 + ch4,4,0.1712,2.990,-0.330
+all three together,co2 + ch4,5,0.1715,2.975,-0.281
+all three together,co2 + ch4,7,0.1720,2.942,-0.183
+all three together,co2 + ch4,10,0.1726,2.888,-0.036
+all three together,co2 + ch4,15,0.1749,2.783,0.213
+all three together,co2 + ch4,20,0.1774,2.660,0.462
+all three together,co2 + ch4,30,0.1830,2.347,0.971

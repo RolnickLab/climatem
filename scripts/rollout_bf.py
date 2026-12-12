@@ -509,6 +509,7 @@ def main(
                 global_to_map=getattr(model_params, "global_to_map", "none"),  # thesis opt-in
                 forcing_response=getattr(model_params, "forcing_response", "free"),  # thesis: fixed forcing shape
                 aerosol_response_target=getattr(model_params, "aerosol_response_target", "global"),
+                forcing_response_per_gas=getattr(model_params, "forcing_response_per_gas", False),
                 physics_co2=getattr(model_params, "physics_co2", None),
                 physics_ch4=getattr(model_params, "physics_ch4", None),
                 selection=selection

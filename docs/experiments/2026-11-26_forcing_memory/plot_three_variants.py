@@ -18,9 +18,9 @@ X = Path(__file__).parent
 INK = "#141414"
 # (label, colour, folder, file pattern, 4xCO2 suffix per seed, ssp370 suffix)
 RUNS = [
-    ("Shan's MLP", "#0072B2", X / "rollouts_noaer_mlp_seeds", "gmst_MLP_no_maps_s{s}{sfx}.npz", {1: "", 2: "", 3: ""}, "_370"),
-    ("fixed formula a·ln CO₂", "#D55E00", X / "rollouts_physics", "gmst_physics_s{s}_final{sfx}.npz", {1: "_4x", 2: "_4x"}, "_370"),
-    ("FaIR ocean timing", "#009E73", X / "rollouts_ebm", "gmst_ebm_s{s}{sfx}.npz", {1: "_4x", 2: "_4x", 3: "_4x"}, "_370"),
+    ("Shan's model", "#0072B2", X / "rollouts_noaer_mlp_seeds", "gmst_MLP_no_maps_s{s}{sfx}.npz", {1: "", 2: "", 3: ""}, "_370"),
+    ("fixed formula", "#D55E00", X / "rollouts_physics", "gmst_physics_s{s}_final{sfx}.npz", {1: "_4x", 2: "_4x"}, "_370"),
+    ("warming curves as input", "#009E73", X / "rollouts_ebm", "gmst_ebm_s{s}{sfx}.npz", {1: "_4x", 2: "_4x", 3: "_4x"}, "_370"),
 ]
 STYLE = {1: "-", 2: (0, (5, 2.2)), 3: (0, (1, 1.5))}
 WIDTH = {1: 2.4, 2: 2.4, 3: 3.0}
@@ -68,7 +68,7 @@ for ax, (test, x0, n_show, x_tag, x_max) in zip(axes, PANELS):
         ax.spines[side].set_visible(False)
 axes[0].set_title("4×CO₂, first 15 years", fontsize=14, color=INK)
 axes[1].set_title("4×CO₂, all 85 years (never seen in training)", fontsize=14, color=INK)
-axes[2].set_title("ssp370 (inside the training range)", fontsize=14, color=INK)
+axes[2].set_title("ssp370 (the test scenario)", fontsize=14, color=INK)
 axes[0].set_xlabel("year after quadrupling", fontsize=12.5, color=INK)
 axes[1].set_xlabel("year after quadrupling", fontsize=12.5, color=INK)
 axes[2].set_xlabel("year", fontsize=12.5, color=INK)

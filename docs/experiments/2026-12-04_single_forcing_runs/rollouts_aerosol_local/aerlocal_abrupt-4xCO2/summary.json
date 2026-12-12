@@ -1,0 +1,47 @@
+{
+ "sfloc_s1_4x": {
+  "rollout_dir": "/network/scratch/i/ilija.trajkovic/results/attention_B_ebm_sf_aerlocal_seed1/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261206_143139/rollouts/bs_1_np_20_npp_50_t_1027_sc_pz2mu_temp_True_iter120000_abrupt-4xCO2",
+  "months": 1027,
+  "years": 85,
+  "pred_K_y1-10": 2.3869259357452393,
+  "true_K_y1-10": 2.675595283508301,
+  "ratio_y1-10": 0.8921102285385132,
+  "pred_K_y11-20": 2.8540825843811035,
+  "true_K_y11-20": 3.2583351135253906,
+  "ratio_y11-20": 0.8759328126907349,
+  "pred_K_y41-50": 2.9712064266204834,
+  "true_K_y41-50": 3.054722547531128,
+  "ratio_y41-50": 0.9726600050926208,
+  "rmse_annual_K": 0.40334048867225647
+ },
+ "sfloc_s3_4x": {
+  "rollout_dir": "/network/scratch/i/ilija.trajkovic/results/attention_B_ebm_sf_aerlocal_seed3/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261206_143143/rollouts/bs_1_np_20_npp_50_t_1027_sc_pz2mu_temp_True_iter120000_abrupt-4xCO2",
+  "months": 1027,
+  "years": 85,
+  "pred_K_y1-10": 2.4611809253692627,
+  "true_K_y1-10": 2.675595283508301,
+  "ratio_y1-10": 0.9198629260063171,
+  "pred_K_y11-20": 3.033975839614868,
+  "true_K_y11-20": 3.2583351135253906,
+  "ratio_y11-20": 0.9311429858207703,
+  "pred_K_y41-50": 3.1930506229400635,
+  "true_K_y41-50": 3.054722547531128,
+  "ratio_y41-50": 1.045283317565918,
+  "rmse_annual_K": 0.26079994440078735
+ },
+ "sfloc_s4_4x": {
+  "rollout_dir": "/network/scratch/i/ilija.trajkovic/results/attention_B_ebm_sf_aerlocal_seed4/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261206_143140/rollouts/bs_1_np_20_npp_50_t_1027_sc_pz2mu_temp_True_iter120000_abrupt-4xCO2",
+  "months": 1027,
+  "years": 85,
+  "pred_K_y1-10": 2.546600818634033,
+  "true_K_y1-10": 2.675595283508301,
+  "ratio_y1-10": 0.9517884850502014,
+  "pred_K_y11-20": 3.5040900707244873,
+  "true_K_y11-20": 3.2583351135253906,
+  "ratio_y11-20": 1.0754234790802002,
+  "pred_K_y41-50": 3.5916028022766113,
+  "true_K_y41-50": 3.054722547531128,
+  "ratio_y41-50": 1.175754189491272,
+  "rmse_annual_K": 0.40138593316078186
+ }
+}

@@ -1,0 +1,12 @@
+12110016 attention_B_noaer_ebm asis
+12110017 attention_B_noaer_ebm co2fix
+12110018 attention_B_noaer_ebm ch4fix
+12110019 attention_B_noaer_ebm bothfix
+12110020 attention_B_noaer_ebm_seed2 asis
+12110021 attention_B_noaer_ebm_seed2 co2fix
+12110022 attention_B_noaer_ebm_seed2 ch4fix
+12110023 attention_B_noaer_ebm_seed2 bothfix
+12110024 attention_B_noaer_ebm_seed3 asis
+12110025 attention_B_noaer_ebm_seed3 co2fix
+12110026 attention_B_noaer_ebm_seed3 ch4fix
+12110027 attention_B_noaer_ebm_seed3 bothfix

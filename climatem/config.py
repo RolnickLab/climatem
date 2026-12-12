@@ -236,11 +236,13 @@ class modelParams:
         attention_gate_anchor: bool = False,  # thesis: pin the z2 t-1 gate at 1 (else L1 shrinks all gates freely)
         global_to_map: str = "none",  # thesis: "offset" = decoded map + w[pixel] * z2 (direct CO2 route); "none" = off
         # thesis: "physics" = a*ln(CO2/PI) + b*(sqrt(CH4/PI)-1) inside the attention transition; "ebm" = a * (ocean
-        # response channel of CO2 + of CH4, see data_params.global_forcing_ebm); "free" = as before
+        # response channel of CO2 + of CH4, see data_params.global_forcing_ebm); "free" = as before;
+        # "physics_now" = "physics" with each gas read at this month's value only (no learned lag weights)
         forcing_response: str = "free",
         # thesis: where the ocean response to the aerosols (data_params.spatial_forcing_ebm) enters. "global" = added
         # to the global latent z2 (as before); "local" = added to every local latent with its own learned strength
         aerosol_response_target: str = "global",
+        forcing_response_per_gas: bool = False,
         physics_co2: List[
             float
         ] = None,  # thesis: [norm mean, norm std, pre-industrial raw co2mass]; needed for "physics"
@@ -290,6 +292,8 @@ class modelParams:
         self.global_to_map = global_to_map
         self.forcing_response = forcing_response
         self.aerosol_response_target = aerosol_response_target
+        # thesis opt-in: with forcing_response "ebm", learn one strength for CO2 and one for CH4 instead of one for both
+        self.forcing_response_per_gas = forcing_response_per_gas
         self.physics_co2 = list(physics_co2) if physics_co2 else None
         self.physics_ch4 = list(physics_ch4) if physics_ch4 else None
 
@@ -429,12 +433,20 @@ class plotParams:
     """Plotting frequency and toggle options for training diagnostics."""
 
     def __init__(
-        self, plot_freq: int = 500, plot_through_time: bool = True, print_freq: int = 500, savar: bool = False
+        self,
+        plot_freq: int = 500,
+        plot_through_time: bool = True,
+        print_freq: int = 500,
+        savar: bool = False,
+        save_curves: bool = False,
     ):
         self.plot_freq = plot_freq
         self.plot_through_time = plot_through_time
         self.print_freq = print_freq
         self.savar = savar
+        # thesis opt-in: also write the numbers behind the learning-curve pictures to plots/learning_curves.npz
+        # at every plotting step, so the curves can be redrawn after the run. Default off = nothing changes.
+        self.save_curves = save_curves
 
 
 class savarParams:

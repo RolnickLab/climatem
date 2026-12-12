@@ -1,0 +1,122 @@
+EXP_ID=attention_B_ebm_seed3/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261204_104116  iter=120000  x4 source: NorESM2-LM @ /network/scratch/i/ilija.trajkovic/cmip6_extra/CMIP6
+new data path: /network/scratch/i/ilija.trajkovic/data/healpix_data_reducedim_4
+new exp path: /network/scratch/i/ilija.trajkovic/results/attention_B_ebm_seed3/
+new icosahedron path: /home/mila/i/ilija.trajkovic/projects/climatem/thesis/mappings/healpix_resdown4_lonlat_mapping.npy
+Test models: None
+TEST SET NAMES ['ssp370_NorESM2-LM', 'ssp126_NorESM2-LM']
+1600-2100
+1894-2000
+spatial_forcing_variables ['mmrbc', 'so2']
+global_forcing_variables ['co2mass', 'ch4global']
+spatial_variables ['ts', 'mmrbc', 'so2']
+Loading cached ClimateSet array: /network/scratch/i/ilija.trajkovic/data/healpix_data_reducedim_4/climate_model_NorESM2-LM_num_ensembles_1_variables_ts_co2mass_ch4global_mmrbc_so2_scenarios_ssp126_ssp245_channels_last_False_seq_to_seq_True_train+val_spatial.npz
+Loading cached ClimateSet array: /network/scratch/i/ilija.trajkovic/data/healpix_data_reducedim_4/climate_model_NorESM2-LM_num_ensembles_1_variables_ts_co2mass_ch4global_mmrbc_so2_scenarios_ssp126_ssp245_channels_last_False_seq_to_seq_True_train+val_global.npz
+Loading cached ClimateSet array: /network/scratch/i/ilija.trajkovic/data/healpix_data_reducedim_4/climate_model_NorESM2-LM_num_ensembles_1_variables_ts_scenarios_piControl_channels_last_False_seq_to_seq_True_train+val_target_picontrol.npz
+Loading cached ClimateSet array: /network/scratch/i/ilija.trajkovic/data/healpix_data_reducedim_4/climate_model_NorESM2-LM_num_ensembles_1_years_1600-2100_historical_years_1894-2000_variables_ts_co2mass_ch4global_mmrbc_so2_scenarios_historical_channels_last_False_seq_to_seq_True_train+val_global.npz
+Loading cached ClimateSet array: /network/scratch/i/ilija.trajkovic/data/healpix_data_reducedim_4/climate_model_NorESM2-LM_num_ensembles_1_years_1600-2100_historical_years_1894-2000_variables_ts_co2mass_ch4global_mmrbc_so2_scenarios_historical_channels_last_False_seq_to_seq_True_train+val_spatial.npz
+self.icosahedral_coordinates_path /home/mila/i/ilija.trajkovic/projects/climatem/thesis/mappings/healpix_resdown4_lonlat_mapping.npy
+coordinates_fname climate_model_NorESM2-LM_num_ensembles_1_variables_ts_scenarios_piControl_channels_last_False_seq_to_seq_True_train+val_coordinates.npy
+remapping to healpix
+Compute the seasonality of shape(1, 1, 12, 1, 3072) from 1 domain.
+Just about to return the data after removing seasonality.
+Using the exsisting seasonality for 1 domain
+Just about to return the data after removing seasonality.
+Using the exsisting seasonality for 2 domain
+Just about to return the data after removing seasonality.
+I completed the normalisation of the data.
+I completed the normalisation of the data.
+I completed the normalisation of the data.
+I completed the normalisation of the data.
+I completed the normalisation of the data.
+I completed the normalisation of the data.
+get_multiscale_causal_data train+val: data=(2, 1032, 1, 3072), global_data=(2, 1032, 2, 1), spatial_tau=5, global_lookback=60
+get_multiscale_causal_data train+val: data=(2, 1032, 2, 3072), global_data=(2, 1032, 2, 1), spatial_tau=5, global_lookback=60
+get_multiscale_causal_data train+val: data=(1, 1980, 1, 3072), global_data=(1, 1980, 2, 1), spatial_tau=5, global_lookback=60
+get_multiscale_causal_data train+val: data=(1, 1980, 2, 3072), global_data=(1, 1980, 2, 1), spatial_tau=5, global_lookback=60
+Instantiate multi-temporal scale global forcings with intervals: [(60, 60), (12, 59), (5, 11), (2, 4), (1, 1), (0, 0)]
+Instantiate multi-temporal scale global forcings with intervals: [(60, 60), (12, 59), (5, 11), (2, 4), (1, 1), (0, 0)]
+spatial_forcing_variables ['mmrbc', 'so2']
+global_forcing_variables ['co2mass', 'ch4global']
+spatial_variables ['ts', 'mmrbc', 'so2']
+Loading cached ClimateSet array: /network/scratch/i/ilija.trajkovic/data/healpix_data_reducedim_4/climate_model_NorESM2-LM_num_ensembles_1_variables_ts_co2mass_ch4global_mmrbc_so2_scenarios_ssp370_channels_last_False_seq_to_seq_True_test_spatial.npz
+Loading cached ClimateSet array: /network/scratch/i/ilija.trajkovic/data/healpix_data_reducedim_4/climate_model_NorESM2-LM_num_ensembles_1_variables_ts_co2mass_ch4global_mmrbc_so2_scenarios_ssp370_channels_last_False_seq_to_seq_True_test_global.npz
+Loading cached ClimateSet array: /network/scratch/i/ilija.trajkovic/data/healpix_data_reducedim_4/climate_model_NorESM2-LM_num_ensembles_1_variables_ts_scenarios_piControl_channels_last_False_seq_to_seq_True_test_target_picontrol.npz
+Loading cached ClimateSet array: /network/scratch/i/ilija.trajkovic/data/healpix_data_reducedim_4/climate_model_NorESM2-LM_num_ensembles_1_years_1600-2100_historical_years_1894-2000_variables_ts_co2mass_ch4global_mmrbc_so2_scenarios_historical_channels_last_False_seq_to_seq_True_test_global.npz
+self.icosahedral_coordinates_path /home/mila/i/ilija.trajkovic/projects/climatem/thesis/mappings/healpix_resdown4_lonlat_mapping.npy
+coordinates_fname climate_model_NorESM2-LM_num_ensembles_1_variables_ts_scenarios_piControl_channels_last_False_seq_to_seq_True_test_coordinates.npy
+remapping to healpix
+Using the exsisting seasonality for 1 domain
+Just about to return the data after removing seasonality.
+I completed the normalisation of the data.
+I completed the normalisation of the data.
+I completed the normalisation of the data.
+I completed the normalisation of the data.
+get_multiscale_causal_data test: data=(1, 1032, 1, 3072), global_data=(1, 1032, 2, 1), spatial_tau=5, global_lookback=60
+prefix for ssp370 use the last 60 years
+get_multiscale_causal_data test: data=(1, 1032, 2, 3072), global_data=(1, 1032, 2, 1), spatial_tau=5, global_lookback=60
+prefix for ssp370 use the last 60 years
+Instantiate multi-temporal scale global forcings with intervals: [(60, 60), (12, 59), (5, 11), (2, 4), (1, 1), (0, 0)]
+Using 1 variables
+NON-LINEAR MIXING
+NON LINEAR DYNAMICS
+ATTENTION GLOBAL TRANSITION (gate=True, dim=16)
+y_true_fft_mean shape: torch.Size([1, 1537])
+y_true_fft_std shape: torch.Size([1, 1537])
+Where is the model? cuda:0
+CUSTOM scenario: start state read from /network/scratch/i/ilija.trajkovic/effect_tests/aerosol_only_hist_maps.npz
+y_all torch.Size([1027, 1, 1, 3072]) torch.Size([1027, 1, 7, 1]) torch.Size([1027, 1, 6, 3072])
+CUSTOM scenario: all_y read from /network/scratch/i/ilija.trajkovic/effect_tests/aerosol_only_hist_maps.npz
+CUSTOM scenario: all_co2 read from /network/scratch/i/ilija.trajkovic/effect_tests/aerosol_only_hist_maps.npz
+CUSTOM scenario: all_aerosols read from /network/scratch/i/ilija.trajkovic/effect_tests/aerosol_only_hist_maps.npz
+CUSTOM scenario: all_ch4 read from /network/scratch/i/ilija.trajkovic/effect_tests/aerosol_only_hist_maps.npz
+CUSTOM scenario: all_so2 read from /network/scratch/i/ilija.trajkovic/effect_tests/aerosol_only_hist_maps.npz
+Initial number of particles: 20
+x shape torch.Size([1, 5, 1, 3072])
+y shape torch.Size([1, 1, 3072])
+a signle traj has the shape of (20, 1, 1, 3072)
+trajs (1027, 20, 1, 1, 3072)
+a signle traj has the shape of (20, 1, 1, 1)
+trajs_global (1027, 1, 1)
+Saved to /network/scratch/i/ilija.trajkovic/results/attention_B_ebm_seed3/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261204_104116/rollouts/bs_1_np_20_npp_50_t_1027_sc_pz2mu_temp_True_iter120000_custom-aeronly/rollouts_pred_custom-aeronly_pz2mu.png
+exit 0
+
+======== GPU REPORT ========
+
+==============NVSMI LOG==============
+
+Timestamp                                              : Sat Dec  5 13:35:29 2026
+Driver Version                                         : 580.159.03
+CUDA Version                                           : 13.0
+
+Attached GPUs                                          : 1
+GPU 00000000:E1:00.0
+    Accounting Mode                                    : Enabled
+    Accounting Mode Buffer Size                        : 4000
+    Accounted Processes
+        Process ID                                     : 3947520
+            GPU Utilization                            : 30 %
+            Memory Utilization                         : 7 %
+            Max memory usage                           : 5034 MiB
+            Time                                       : 351862 ms
+            Is Running                                 : 0
+
+Sat Dec  5 13:35:29 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 580.159.03             Driver Version: 580.159.03     CUDA Version: 13.0     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA L40S                    On  |   00000000:E1:00.0 Off |                    0 |
+| N/A   38C    P0            107W /  325W |       0MiB /  46068MiB |      0%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|  No running processes found                                                             |
++-----------------------------------------------------------------------------------------+

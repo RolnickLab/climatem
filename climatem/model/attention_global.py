@@ -62,6 +62,7 @@ class AttentionTransitionGlobal(nn.Module):
         memory_labels: Optional[List[str]] = None,  # thesis: labels of the forcing-memory channels after the 6 lags
         forcing_response: str = "free",  # thesis opt-in: "physics" = fixed-shape forcing term (see class docstring)
         aerosol_target: str = "global",  # thesis opt-in: "local" = the "aer" channels are not added to z2 here
+        ebm_per_gas: bool = False,  # thesis opt-in: with "ebm", one learned strength per gas instead of one for both
         physics_co2: Optional[List[float]] = None,  # [norm mean, norm std, pre-industrial raw] of co2mass
         physics_ch4: Optional[List[float]] = None,  # [norm mean, norm std, pre-industrial raw] of ch4global
     ):
@@ -88,13 +89,26 @@ class AttentionTransitionGlobal(nn.Module):
         # With an "aer" channel as well (data_params.spatial_forcing_ebm): the CO2 block carries the ocean response
         # to the first aerosol map's global mean, the CH4 block that of the second; each gets its own learned
         # strength, started at 0 (so the model starts as the one without the channel).
-        if forcing_response not in ("free", "physics", "ebm"):
-            raise ValueError(f"forcing_response must be 'free', 'physics' or 'ebm', got {forcing_response!r}")
+        # thesis (opt-in) "physics_now": "physics" with the whole weight of each gas fixed on this month's value (the
+        # last of the six lag values), so no lag weights are learned. After a jump in a gas the warming then comes in
+        # only as fast as the z2 dynamics let any departure of z2 fade.
+        if forcing_response not in ("free", "physics", "physics_now", "ebm"):
+            raise ValueError(
+                f"forcing_response must be 'free', 'physics', 'physics_now' or 'ebm', got {forcing_response!r}"
+            )
+        self.forcing_now = forcing_response == "physics_now"
+        if self.forcing_now:
+            forcing_response = "physics"  # same term and parameters; only the lag weights are fixed
         self.forcing_response = forcing_response
         if aerosol_target not in ("global", "local"):
             raise ValueError(f"aerosol_target must be 'global' or 'local', got {aerosol_target!r}")
         self.aerosol_target = aerosol_target
         self.aer_index = None
+        if ebm_per_gas and forcing_response != "ebm":
+            raise ValueError("ebm_per_gas needs forcing_response='ebm'")
+        # False: the next z2 gets a * (ebm_CO2 + ebm_CH4), so the share of each gas is fixed by the ocean model.
+        # True: a_CO2 * ebm_CO2 + a_CH4 * ebm_CH4, both strengths learned (both start at 0.5, as the single one does).
+        self.ebm_per_gas = ebm_per_gas
         if forcing_response == "ebm":
             if "ebm" not in self.memory_labels:
                 raise ValueError("forcing_response='ebm' needs the 'ebm' channel (data_params.global_forcing_ebm)")
@@ -250,7 +264,10 @@ class AttentionTransitionGlobal(nn.Module):
             if not use:
                 continue
             tok = y.reshape(b, -1)
-            term = term + tok[:, self.ebm_index : self.ebm_index + 1]
+            if self.ebm_per_gas:  # each gas with its own strength: forcing_scale[:, 0] = CO2, [:, 1] = CH4
+                aerosol = aerosol + self.forcing_scale[out_idx, j] * tok[:, self.ebm_index : self.ebm_index + 1]
+            else:
+                term = term + tok[:, self.ebm_index : self.ebm_index + 1]
             one_hot = torch.zeros(b, tok.size(1), device=logits.device, dtype=logits.dtype)
             one_hot[:, self.ebm_index] = 1.0
             if self.aer_index is not None and self.aerosol_target == "global":
@@ -274,6 +291,13 @@ class AttentionTransitionGlobal(nn.Module):
             start = nz + (self.n_forcing_lags if self.use_co2 else 0)
             groups.append((start, start + self.n_forcing_lags))
         alphas = [F.softmax(logits[:, lo:hi], dim=-1) for lo, hi in groups]
+        if self.forcing_now:  # "physics_now": each gas reads this month's value only
+            standard = self.n_forcing_lags == len(FORCING_LAG_LABELS) + len(self.memory_labels)
+            now = len(FORCING_LAG_LABELS) - 1 if standard else self.n_forcing_lags - 1
+            for g in range(1, len(alphas)):
+                one_hot = torch.zeros_like(alphas[g])
+                one_hot[:, now] = 1.0
+                alphas[g] = one_hot
         ctx = (alphas[0].unsqueeze(-1) * vals[:, : groups[0][1]]).sum(dim=1)  # dynamics: z2 tokens only
         out = self.head[out_idx](ctx)
         k = 1

@@ -1,0 +1,8 @@
+/var/spool/slurmd/job12109027/slurm_script: /cvmfs/ai.mila.quebec/apps/x86_64/debian/lmod/lmod/init/bash: Transport endpoint is not connected
+environment: /cvmfs/ai.mila.quebec/apps/x86_64/debian/lmod/lmod/libexec/lmod: Transport endpoint is not connected
+environment: /cvmfs/ai.mila.quebec/apps/x86_64/debian/lmod/lmod/libexec/lmod: Transport endpoint is not connected
+environment: /cvmfs/ai.mila.quebec/apps/x86_64/debian/lmod/lmod/libexec/lmod: Transport endpoint is not connected
+environment: /cvmfs/ai.mila.quebec/apps/x86_64/debian/lmod/lmod/libexec/lmod: Transport endpoint is not connected
+/var/spool/slurmd/job12109027/slurm_script: line 24: python: command not found
+/var/spool/slurmd/job12109027/slurm_script: /home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/bin/accelerate: /home/mila/i/ilija.trajkovic/projects/env_emulator_climatem/bin/python: bad interpreter: Transport endpoint is not connected
+/etc/slurm/slurmtask_epilog: /cvmfs/ai.mila.quebec/apps/x86_64/debian/lmod/lmod/init/bash: Transport endpoint is not connected

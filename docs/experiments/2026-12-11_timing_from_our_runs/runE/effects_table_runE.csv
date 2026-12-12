@@ -1,0 +1,5 @@
+run,seed,thousand_iterations,4xco2_warming_y1-10_K,4xco2_warming_y41-50_K,ssp370_warming_y41-50_K,ssp370_yearly_error_K,effect_co2_K,effect_ch4_K,effect_both_K,effect_aerosol_K
+E,1,260,2.934,3.024,2.123,0.317,1.331,0.038,,
+E,1,300,2.925,2.984,2.050,0.261,1.239,0.029,1.256,0.595
+E,2,260,3.301,3.459,2.172,0.523,2.734,0.026,,
+E,2,300,3.492,3.684,2.359,0.776,0.774,0.022,0.778,1.162

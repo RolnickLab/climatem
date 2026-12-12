@@ -1,0 +1,27 @@
+ghg 1 12081881 attention_B_ebm_ghg_aer_seed1/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261205_210126 4x=12082073 370=12082074
+ghg 3 12081882 attention_B_ebm_ghg_aer_seed3/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261205_210204 4x=12082075 370=12082076
+ghg 4 12081883 attention_B_ebm_ghg_aer_seed4/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261205_210104 4x=12082077 370=12082078
+sf 1 12081884 attention_B_ebm_sf_aer_seed1/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261205_210132 4x=12082079 370=12082080
+sf 3 12081885 attention_B_ebm_sf_aer_seed3/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261205_210132 4x=12082081 370=12082082
+sf 4 12081886 attention_B_ebm_sf_aer_seed4/VALID_AUG_100_var_tsco2massch4globalmmrbcso2_nlinmix_True_nlindyn_True_tau_5_z_48_lr_0.0001_bs_128_20261205_210134 4x=12082083 370=12082084
+ghg 1 custom aeronly=12082119 ctrl1850=12082120 lowntcf=12082121 frozen2015=12082122
+ghg 3 custom aeronly=12082123 ctrl1850=12082124 lowntcf=12082125 frozen2015=12082126
+ghg 4 custom aeronly=12082127 ctrl1850=12082128 lowntcf=12082129 frozen2015=12082130
+sf 1 custom aeronly=12082131 ctrl1850=12082132 lowntcf=12082133 frozen2015=12082134
+sf 3 custom aeronly=12082135 ctrl1850=12082136 lowntcf=12082137 frozen2015=12082138
+sf 4 custom aeronly=12082139 ctrl1850=12082140 lowntcf=12082141 frozen2015=12082142
+sfloc 1 12093505 4x=12093561 370=12093562 aeronly=12093563 ctrl1850=12093564 lowntcf=12093565 frozen2015=12093566
+sfloc 3 12093506 4x=12093567 370=12093568 aeronly=12093569 ctrl1850=12093570 lowntcf=12093571 frozen2015=12093572
+sfloc 4 12093507 4x=12093573 370=12093574 aeronly=12093575 ctrl1850=12093576 lowntcf=12093577 frozen2015=12093578
+12099519 sf_aerlocal_s1 slowonly
+12099520 sf_aerlocal_s1 mapsonly
+12099521 sf_aerlocal_s3 slowonly
+12099522 sf_aerlocal_s3 mapsonly
+12099523 sf_aerlocal_s4 slowonly
+12099524 sf_aerlocal_s4 mapsonly
+12099525 sf_aer_s1 slowonly
+12099526 sf_aer_s1 mapsonly
+12099527 sf_aer_s3 slowonly
+12099528 sf_aer_s3 mapsonly
+12099529 sf_aer_s4 slowonly
+12099530 sf_aer_s4 mapsonly

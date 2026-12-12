@@ -1,0 +1,89 @@
+The following modules were not unloaded:
+  (Use "module --force purge" to unload all):
+
+  1) Mila
+[=== Module cudatoolkit/12.4.1 loaded ===]
+[=== Module python/3.10 loaded ===]
+device cuda; 13440 training series, 2240 held-out series (CO2 paths [3, 6, 14, 25, 35, 38, 43]); temperature mean 2.31 K, std 1.29 K, monthly change std 0.0146 K
+model: 720 input values, 12362 parameters
+step      1  loss 1.16107  miss of next month on held-out paths 0.0172 K (repeating last month: 0.0165 K)      1 s
+step   2000  loss 0.93313  miss of next month on held-out paths 0.0148 K (repeating last month: 0.0164 K)     13 s
+step   4000  loss 0.94036  miss of next month on held-out paths 0.0150 K (repeating last month: 0.0166 K)     24 s
+step   6000  loss 1.20724  miss of next month on held-out paths 0.0148 K (repeating last month: 0.0165 K)     36 s
+step   8000  loss 0.79642  miss of next month on held-out paths 0.0141 K (repeating last month: 0.0163 K)     48 s
+step  10000  loss 0.83531  miss of next month on held-out paths 0.0135 K (repeating last month: 0.0167 K)     59 s
+step  12000  loss 0.74941  miss of next month on held-out paths 0.0132 K (repeating last month: 0.0165 K)     71 s
+step  14000  loss 0.62331  miss of next month on held-out paths 0.0122 K (repeating last month: 0.0167 K)     83 s
+step  16000  loss 0.69726  miss of next month on held-out paths 0.0121 K (repeating last month: 0.0166 K)     94 s
+step  18000  loss 0.65387  miss of next month on held-out paths 0.0120 K (repeating last month: 0.0164 K)    106 s
+step  20000  loss 0.67614  miss of next month on held-out paths 0.0121 K (repeating last month: 0.0166 K)    118 s
+step  22000  loss 0.72602  miss of next month on held-out paths 0.0121 K (repeating last month: 0.0165 K)    129 s
+step  24000  loss 0.62684  miss of next month on held-out paths 0.0119 K (repeating last month: 0.0163 K)    141 s
+step  26000  loss 0.63397  miss of next month on held-out paths 0.0120 K (repeating last month: 0.0166 K)    153 s
+step  28000  loss 0.64408  miss of next month on held-out paths 0.0120 K (repeating last month: 0.0164 K)    164 s
+step  30000  loss 0.70691  miss of next month on held-out paths 0.0120 K (repeating last month: 0.0166 K)    176 s
+step  32000  loss 0.69254  miss of next month on held-out paths 0.0120 K (repeating last month: 0.0166 K)    188 s
+step  34000  loss 0.69329  miss of next month on held-out paths 0.0120 K (repeating last month: 0.0167 K)    199 s
+step  36000  loss 0.60541  miss of next month on held-out paths 0.0119 K (repeating last month: 0.0168 K)    211 s
+step  38000  loss 0.68025  miss of next month on held-out paths 0.0119 K (repeating last month: 0.0166 K)    223 s
+step  40000  loss 0.69092  miss of next month on held-out paths 0.0120 K (repeating last month: 0.0165 K)    234 s
+step  42000  loss 0.60622  miss of next month on held-out paths 0.0120 K (repeating last month: 0.0166 K)    246 s
+step  44000  loss 0.63996  miss of next month on held-out paths 0.0119 K (repeating last month: 0.0165 K)    258 s
+step  46000  loss 0.69540  miss of next month on held-out paths 0.0119 K (repeating last month: 0.0169 K)    269 s
+step  48000  loss 0.66197  miss of next month on held-out paths 0.0119 K (repeating last month: 0.0165 K)    281 s
+step  50000  loss 0.67643  miss of next month on held-out paths 0.0119 K (repeating last month: 0.0163 K)    293 s
+step  52000  loss 0.62813  miss of next month on held-out paths 0.0119 K (repeating last month: 0.0164 K)    304 s
+step  54000  loss 0.69298  miss of next month on held-out paths 0.0118 K (repeating last month: 0.0160 K)    316 s
+step  56000  loss 0.69378  miss of next month on held-out paths 0.0120 K (repeating last month: 0.0166 K)    328 s
+step  58000  loss 0.62090  miss of next month on held-out paths 0.0119 K (repeating last month: 0.0165 K)    339 s
+step  60000  loss 0.60353  miss of next month on held-out paths 0.0120 K (repeating last month: 0.0164 K)    351 s
+rollouts of Julien's CO2 paths: miss over 100 years 0.108 K on the training paths, 0.287 K on the held-out paths [3, 6, 14, 25, 35, 38, 43] (per held-out path: 0.21, 0.07, 0.08, 1.08, 0.25, 0.25, 0.06)
+abrupt-4xCO2  model | FaIR:  year 1 0.83 | 0.82  year 2 1.70 | 1.67  year 5 2.50 | 2.54  years 1-10 2.36 | 2.41  years 41-50 3.95 | 4.29  years 91-100 4.87 | 4.92  miss 0.24 K
+abrupt-2xCO2  model | FaIR:  year 1 0.40 | 0.39  year 2 0.81 | 0.79  year 5 1.25 | 1.21  years 1-10 1.17 | 1.15  years 41-50 2.00 | 2.04  years 91-100 2.41 | 2.35  miss 0.04 K
+1pctCO2       model | FaIR:  year 1 0.00 | 0.00  year 2 0.01 | 0.01  year 5 0.07 | 0.06  years 1-10 0.09 | 0.07  years 41-50 1.13 | 1.08  years 91-100 2.83 | 2.71  miss 0.07 K
+pulse-4xCO2   model | FaIR:  year 1 0.00 | 0.00  year 2 0.00 | -0.00  year 5 0.01 | 0.00  years 1-10 0.01 | 0.00  years 41-50 3.71 | 3.86  years 91-100 1.43 | 0.60  miss 0.51 K
+check-path3   model | FaIR:  year 1 0.77 | 0.77  year 2 1.58 | 1.56  year 5 2.34 | 2.38  years 1-10 2.21 | 2.25  years 41-50 3.71 | 4.01  years 91-100 4.56 | 4.61  miss 0.21 K
+control (gases stay pre-industrial): +0.172 K in years 91-100
+share of the attention: temperature 0.01, co2 0.98, ch4 0.01
+wrote /network/scratch/i/ilija.trajkovic/results/fair240/in240_change_s2/results.npz
+
+======== GPU REPORT ========
+
+==============NVSMI LOG==============
+
+Timestamp                                              : Fri Dec 11 14:39:36 2026
+Driver Version                                         : 580.178.04
+CUDA Version                                           : 13.0
+
+Attached GPUs                                          : 1
+GPU 00000000:44:00.0
+    Accounting Mode                                    : Enabled
+    Accounting Mode Buffer Size                        : 4000
+    Accounted Processes
+        Process ID                                     : 3948232
+            GPU Utilization                            : 77 %
+            Memory Utilization                         : 71 %
+            Max memory usage                           : 608 MiB
+            Time                                       : 364333 ms
+            Is Running                                 : 0
+
+Fri Dec 11 14:39:36 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 580.178.04             Driver Version: 580.178.04     CUDA Version: 13.0     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  Quadro RTX 8000                On  |   00000000:44:00.0 Off |                  N/A |
+| 65%   64C    P2             84W /  260W |       1MiB /  46080MiB |      0%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|  No running processes found                                                             |
++-----------------------------------------------------------------------------------------+
