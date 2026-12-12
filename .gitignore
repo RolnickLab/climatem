@@ -195,3 +195,6 @@ scripts/run_single_*.txt
 scratch_results
 scratch_data
 workspace
+
+# Papers kept at the repo root for reference (see CLAUDE.md) — large binaries, never commit
+*.pdf

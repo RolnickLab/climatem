@@ -1,0 +1,67 @@
+=== calling accelerate with config: /hkfs/home/haicore/iti/qa4548/projects/climatem/configs/single_param_file_savar_scale25.json
+Test models: None
+TEST SET NAMES ['piControl_N', 'piControl_o', 'piControl_r', 'piControl_E', 'piControl_S', 'piControl_M', 'piControl_2', 'piControl_-', 'piControl_L', 'piControl_M']
+1600-2100
+1894-2000
+spatial-resolution done
+Iteration 1000, Ortho constraint: max|h|=0.00e+00 mean|h|=0.00e+00
+Iteration 2000, Ortho constraint: max|h|=0.00e+00 mean|h|=0.00e+00
+Iteration 3000, Ortho constraint: max|h|=0.00e+00 mean|h|=0.00e+00
+Iteration 4000, Ortho constraint: max|h|=0.00e+00 mean|h|=0.00e+00
+Iteration 5000, Ortho constraint: max|h|=0.00e+00 mean|h|=0.00e+00
+Iteration 6000, Ortho constraint: max|h|=0.00e+00 mean|h|=0.00e+00
+Iteration 7000, Ortho constraint: max|h|=0.00e+00 mean|h|=0.00e+00
+Iteration 8000, Ortho constraint: max|h|=0.00e+00 mean|h|=0.00e+00
+Iteration 9000, Ortho constraint: max|h|=0.00e+00 mean|h|=0.00e+00
+Iteration 10000, Ortho constraint: max|h|=0.00e+00 mean|h|=0.00e+00
+Iteration 11000, Ortho constraint: max|h|=3.96e-05 mean|h|=1.27e-05
+Iteration 12000, Ortho constraint: max|h|=4.00e-05 mean|h|=1.30e-05
+Iteration 13000, Ortho constraint: max|h|=5.08e-05 mean|h|=1.93e-05
+Iteration 14000, Ortho constraint: max|h|=4.29e-05 mean|h|=8.72e-06
+Iteration 15000, Ortho constraint: max|h|=4.31e-05 mean|h|=1.10e-05
+Iteration 16000, Ortho constraint: max|h|=4.14e-05 mean|h|=1.60e-05
+Iteration 17000, Ortho constraint: max|h|=3.92e-05 mean|h|=1.18e-05
+Iteration 18000, Ortho constraint: max|h|=3.87e-05 mean|h|=9.61e-06
+Iteration 19000, Ortho constraint: max|h|=4.12e-05 mean|h|=1.22e-05
+Iteration 20000, Ortho constraint: max|h|=3.95e-05 mean|h|=1.21e-05
+Iteration 21000, Ortho constraint: max|h|=4.28e-05 mean|h|=1.07e-05
+Iteration 22000, Ortho constraint: max|h|=4.28e-05 mean|h|=1.36e-05
+Iteration 23000, Ortho constraint: max|h|=4.20e-05 mean|h|=1.28e-05
+Iteration 24000, Ortho constraint: max|h|=5.19e-05 mean|h|=1.63e-05
+Iteration 25000, Ortho constraint: max|h|=4.17e-05 mean|h|=9.53e-06
+Iteration 26000, Ortho constraint: max|h|=4.30e-05 mean|h|=1.17e-05
+Iteration 27000, Ortho constraint: max|h|=5.30e-05 mean|h|=1.72e-05
+Iteration 28000, Ortho constraint: max|h|=6.43e-05 mean|h|=2.04e-05
+Iteration 29000, Ortho constraint: max|h|=4.55e-05 mean|h|=1.36e-05
+Iteration 30000, Ortho constraint: max|h|=4.13e-05 mean|h|=1.52e-05
+Iteration 31000, Ortho constraint: max|h|=6.07e-05 mean|h|=2.07e-05
+Iteration 32000, Ortho constraint: max|h|=3.96e-05 mean|h|=1.15e-05
+Iteration 33000, Ortho constraint: max|h|=5.48e-05 mean|h|=1.46e-05
+Iteration 34000, Ortho constraint: max|h|=4.86e-05 mean|h|=1.77e-05
+Iteration 35000, Ortho constraint: max|h|=7.43e-05 mean|h|=2.08e-05
+Iteration 36000, Ortho constraint: max|h|=4.53e-05 mean|h|=1.25e-05
+Iteration 37000, Ortho constraint: max|h|=4.82e-05 mean|h|=1.69e-05
+Iteration 38000, Ortho constraint: max|h|=7.60e-05 mean|h|=2.07e-05
+Iteration 39000, Ortho constraint: max|h|=6.06e-05 mean|h|=1.61e-05
+Saving the decoder, encoder and graphs.
+
+============================= JOB FEEDBACK =============================
+
+Job ID: 1661771
+Cluster: haic
+User/Group: qa4548/iti
+Account: iti
+State: COMPLETED (exit code 0)
+Partition: normal
+Nodes: 1
+Cores per node: 8
+Nodelist: haicn1708
+CPU Utilized: 00:55:34
+CPU Efficiency: 12.42% of 07:27:20 core-walltime
+Job Wall-clock time: 00:55:55
+Starttime: Tue Jul 28 23:50:58 2026
+Endtime: Wed Jul 29 00:46:53 2026
+Memory Utilized: 4.69 GB
+Memory Efficiency: 29.29% of 16.00 GB (16.00 GB/node)
+Energy Consumed: 1978338 Joule / 549.538333333333 Watthours
+Average node power draw: 589.668554396423 Watt

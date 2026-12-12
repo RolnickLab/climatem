@@ -1,6 +1,6 @@
 {
     "exp_params": {
-        "exp_path": "/hkfs/work/workspace_haic/scratch/qa4548-climatem/results",
+        "exp_path": "/home/mila/i/ilija.trajkovic/projects/climatem_workspace/results",
         "_target_": "emulator.src.datamodules.climate_datamodule.ClimateDataModule",
         "latent": true,
         "d_z": 4,
@@ -16,7 +16,7 @@
         "verbose": true
     },
     "data_params": {
-        "data_dir": "/hkfs/work/workspace_haic/scratch/qa4548-climatem/SAVAR_DATA_TEST",
+        "data_dir": "/home/mila/i/ilija.trajkovic/projects/climatem_workspace/SAVAR_DATA_TEST",
         "climateset_data": "$HOME/projects/climatem/data/icml_processed_data/picontrol/24_ni",
         "reload_climate_set_data": false,
         "icosahedral_coordinates_path": "$HOME/projects/climatem/mappings/vertex_lonlat_mapping.npy",
@@ -121,7 +121,7 @@
         "schedule_reg": 0,
         "schedule_ortho": 5000,
         "schedule_sparsity": 5000,
-        "ortho_mu_init": 100000.0,
+        "ortho_mu_init": 1000.0,
         "ortho_mu_mult_factor": 1.2,
         "ortho_omega_gamma": 0.01,
         "ortho_omega_mu": 0.9,
